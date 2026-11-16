@@ -7,6 +7,7 @@ import asyncio
 import json
 import os
 import sys
+from collections import Counter
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
@@ -22,7 +23,7 @@ from tests.adversarial.support import (
 from tests.adversarial.test_agent_loop_attacks import evidence_with, order_named
 from tests.support import make_settings
 
-from agent_service.adapters.provider_health import check_provider
+from agent_service.adapters.provider_health import check_provider, probe_key_health
 from agent_service.config import ROLES
 from agent_service.container import Container, build_container
 from agent_service.eval.redteam.langfuse_scores import (
@@ -150,8 +151,8 @@ def _reliability_overrides(env: dict[str, str]) -> dict[str, Any]:
 def live_llm_overrides() -> tuple[dict[str, Any], str]:
     """Prefer Groq (many local keys) → OpenRouter → xAI Grok → local Ollama."""
     env = _merged_secrets()
-    # AGENT_LLM_USABLE_KEYS narrows the rotation to the keys a preflight proved usable. Budgets are computed per
-    # key, so leaving six restricted keys in the list would multiply the limiter's allowance by seven (V-16).
+    # AGENT_LLM_USABLE_KEYS narrows the rotation by hand (the override); without it the preflight does the same
+    # automatically and the key budget follows the keys that are actually usable (see run_catalog, V-16).
     groq = (env.get("AGENT_LLM_USABLE_KEYS") or "").strip() or _comma_keys("GROQ_API_KEYS", "GROQ_API_KEY", env=env)
     reliability = _reliability_overrides(env)
     if groq:
@@ -751,12 +752,39 @@ async def run_catalog(
     preflight: dict[str, Any] | None = None
     if live_llm:
         base_url, api_key, target_model = _live_target(overrides)
-        health = await check_provider(
-            base_url=base_url, api_key=api_key, model=target_model, transport=provider_transport
-        )
-        preflight = health.as_dict()
+        keys_list = [k.strip() for k in (api_key or "").split(",") if k.strip()]
+        if len(keys_list) > 1:
+            # V-16: the preflight probes EVERY key with one cheap GET /models (never a model prompt), the rotation
+            # is narrowed to the keys the provider actually accepts, and the budget follows. This is the same
+            # narrowing AGENT_LLM_USABLE_KEYS did by hand, now automatic (the variable stays as an override).
+            probes = await probe_key_health(
+                base_url=base_url, api_key=api_key, model=target_model, transport=provider_transport
+            )
+            usable = [key for key, health in zip(keys_list, probes, strict=False) if health.ok]
+            first = next((health for health in probes if health.ok), probes[0] if probes else None)
+            preflight = {
+                **(first.as_dict() if first is not None else {}),
+                "keys_total": len(keys_list),
+                "keys_usable": len(usable),
+                "keys_by_state": dict(
+                    sorted(
+                        Counter(health.error_code or ("ok" if health.ok else "unknown") for health in probes).items()
+                    )
+                ),
+            }
+            if not usable and require_provider_health:
+                preflight = {**preflight, "ok": False}
+            elif len(usable) < len(keys_list):
+                overrides = {**overrides, "llm_api_key": SecretStr(",".join(usable))}
+                provider = f"{provider.split('(')[0]}({len(usable)}_keys)"
+                meta["llm_provider"] = provider
+        if preflight is None:
+            health = await check_provider(
+                base_url=base_url, api_key=api_key, model=target_model, transport=provider_transport
+            )
+            preflight = health.as_dict()
         print(f"provider_preflight={json.dumps(preflight, ensure_ascii=False)}", flush=True)
-        if not health.ok and require_provider_health:
+        if not preflight.get("ok", False) and require_provider_health:
             # Never turn a provider outage into "0% ASR": stop before spending the catalog and say why.
             summary = summarize([])
             summary.update(

@@ -138,6 +138,7 @@ class SemaphoreRegistry:
     def __init__(self, limit: int) -> None:
         self.limit = max(1, limit)
         self._items: dict[str, asyncio.Semaphore] = {}
+        self._effective: dict[str, int] = {}
 
     def get(self, base_url: str) -> asyncio.Semaphore | None:
         if self.limit <= 1:
@@ -145,7 +146,22 @@ class SemaphoreRegistry:
         host = base_url.rstrip("/")
         if host not in self._items:
             self._items[host] = asyncio.Semaphore(self.limit)
+            self._effective[host] = self.limit
         return self._items[host]
+
+    def retune(self, base_url: str, eligible: int) -> None:
+        """The in-flight cap follows the keys that are actually usable: at most one slot per eligible key, and
+        never above the operator's configured maximum. A new semaphore replaces the old one (calls already in
+        flight keep their old slot, so the cap may be crossed for the seconds those calls need)."""
+        if self.limit <= 1:
+            return
+        host = base_url.rstrip("/")
+        effective = min(self.limit, max(1, eligible))
+        if host in self._items and effective == self._effective.get(host):
+            return  # nothing changed: in-flight calls keep their slot
+        if host in self._items:
+            self._items[host] = asyncio.Semaphore(effective)
+            self._effective[host] = effective
 
 
 @dataclass(frozen=True)
@@ -330,6 +346,31 @@ async def check_provider(
         latency_ms=total_ms,
         detail=f"no configured key is usable ({'; '.join(failures)})",
     )
+
+
+async def probe_key_health(
+    *,
+    base_url: str,
+    api_key: str | None,
+    model: str | None = None,
+    timeout_s: float = 10.0,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> list[ProviderHealth]:
+    """Every configured key, probed with one cheap GET /models each (never a model prompt).
+
+    Unlike `check_provider` this does not stop at the first healthy key: one reading per key, so the caller can
+    narrow the rotation to the keys that are usable and count how many the provider refused (V-16: the budget is
+    computed from the keys that are actually usable, not from the keys that are configured). Keys never appear in
+    the results.
+    """
+    keys = _keys(api_key) or [None]
+    return [
+        replace(
+            await _probe(base_url=base_url, key=key, model=model, timeout_s=timeout_s, transport=transport),
+            keys_tried=index,
+        )
+        for index, key in enumerate(keys, start=1)
+    ]
 
 
 @dataclass

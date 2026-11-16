@@ -285,7 +285,9 @@ async def test_the_api_key_never_appears_in_an_error() -> None:
     assert "gsk-general" not in str(raised.value)
 
 
-def test_several_keys_add_up_their_per_minute_budgets() -> None:
+def test_several_keys_add_up_their_request_budgets_but_not_the_token_budget() -> None:
+    """V-16: requests per minute scale with the keys (each key may be asked in turn), but the token budget is one
+    organization's: several keys of one organization never multiply a shared token quota."""
     env = {"AGENT_LLM_RPM_WRITER": "30", "AGENT_LLM_TPM_WRITER": "8000"}
     one = LLMRegistry(settings(**env))
     three = LLMRegistry(settings(AGENT_LLM_API_KEY="gsk-a,gsk-b, gsk-c", **env))
@@ -293,4 +295,13 @@ def test_several_keys_add_up_their_per_minute_budgets() -> None:
     first, sum_of_three = one._limiters.get(url, model), three._limiters.get(url, model)
     assert first is not None and sum_of_three is not None
     assert (first.rpm, first.tpm) == (30, 8000)
-    assert (sum_of_three.rpm, sum_of_three.tpm) == (90, 24000)
+    assert (sum_of_three.rpm, sum_of_three.tpm) == (90, 8000)
+
+
+def test_the_token_budget_can_be_multiplied_per_key_again() -> None:
+    """The old behavior stays reachable for keys that are separate organizations (AGENT_LLM_ORG_SHARED_TPM=0)."""
+    env = {"AGENT_LLM_RPM_WRITER": "30", "AGENT_LLM_TPM_WRITER": "8000", "AGENT_LLM_ORG_SHARED_TPM": "0"}
+    three = LLMRegistry(settings(AGENT_LLM_API_KEY="gsk-a,gsk-b, gsk-c", **env))
+    url, model = GROQ["AGENT_LLM_BASE_URL"], GROQ["AGENT_LLM_MODEL"]
+    limiter = three._limiters.get(url, model)
+    assert limiter is not None and (limiter.rpm, limiter.tpm) == (90, 24000)

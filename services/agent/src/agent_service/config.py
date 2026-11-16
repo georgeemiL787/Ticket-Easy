@@ -60,6 +60,8 @@ ENV_VARS: dict[str, str] = {
     "llm_max_attempts": "AGENT_LLM_MAX_ATTEMPTS",
     "llm_retry_base_s": "AGENT_LLM_RETRY_BASE_S",
     "llm_max_concurrency": "AGENT_LLM_MAX_CONCURRENCY",
+    "llm_budget_by_health": "AGENT_LLM_BUDGET_BY_HEALTH",
+    "llm_org_shared_tpm": "AGENT_LLM_ORG_SHARED_TPM",
     "llm_breaker_failures": "AGENT_LLM_BREAKER_FAILURES",
     "llm_breaker_reset_s": "AGENT_LLM_BREAKER_RESET_S",
     "agent_mode": "AGENT_PLANNING_MODE",
@@ -179,6 +181,12 @@ class Settings(BaseModel):
     llm_max_attempts: int = Field(default=3, ge=1, le=10)  # one logical model request, retried on transport/5xx
     llm_retry_base_s: float = Field(default=0.5, ge=0)  # exponential backoff before retry n is base * 2**(n-1)
     llm_max_concurrency: int = Field(default=4, ge=1)  # in-flight requests per provider host
+    llm_budget_by_health: bool = Field(
+        default=True
+    )  # the rate-limit and in-flight budgets follow the keys that are actually usable (V-16); 0: per configured key
+    llm_org_shared_tpm: bool = Field(
+        default=True
+    )  # the token budget is one organization's (never multiplied per key); 0: keys are independent organizations
     llm_breaker_failures: int = Field(default=5, ge=0)  # consecutive retryable failures that open the breaker (0=off)
     llm_breaker_reset_s: float = Field(default=30.0, gt=0)  # how long an open breaker waits before probing again
     agent_mode: AgentMode = (

@@ -18,6 +18,7 @@ from typing import Any
 import httpx
 from langfuse import get_client, observe
 
+from agent_service.adapters.key_budget import KeyBudget, classify_response
 from agent_service.adapters.llm_limits import RateLimiter, Reservation
 from agent_service.adapters.provider_health import CallStats, CircuitBreaker, RetryPolicy, with_retries
 from agent_service.adapters.usage_log import UsageLog, provider_host
@@ -86,6 +87,7 @@ class OpenAICompatibleLLM:
         transport: httpx.AsyncBaseTransport | None = None,
         reasoning_effort: str | None = None,
         limiter: RateLimiter | None = None,
+        budget: KeyBudget | None = None,
         usage_log: UsageLog | None = None,
         retry: RetryPolicy | None = None,
         breaker: CircuitBreaker | None = None,
@@ -98,7 +100,7 @@ class OpenAICompatibleLLM:
         keys = [k.strip() for k in (api_key or "").split(",") if k.strip()]  # several keys allowed
         self._headers = {"Authorization": f"Bearer {keys[0]}"} if keys else {}  # the first key's header
         self._keys = itertools.cycle(enumerate(keys or [""]))  # (position in the list, key)
-        self._rejected_keys: set[str] = set()  # providers that refused a key outright; never retried every call
+        self._budget = budget or KeyBudget(configured=max(1, len(keys)))  # health of every key (see key_budget.py)
         self._usage = usage_log  # one line per request when set (no text, no key)
         self._host = provider_host(base_url)
         self._key_count = max(1, len(keys))
@@ -277,21 +279,23 @@ class OpenAICompatibleLLM:
         count back when the server states it.
 
         A key the provider refuses (a restricted organization, a revoked key) is skipped for the next key in the same
-        round: one bad key in a rotation list must not decide the run. A refused key is remembered for the life of
-        this client, so later calls do not spend a request proving it again; when every key has been refused the
-        memory is cleared and the whole list is tried once more (a restriction can be lifted). Only when every key is
+        round: one bad key in a rotation list must not decide the run. The key budget (see key_budget.py) remembers
+        what the provider said about every key, so later calls do not spend a request proving a refused key again,
+        a rate-limited key is skipped while its cooldown runs, and when nothing is eligible any more the call is
+        refused (NO_USABLE_KEY) instead of hammering the provider — unless nothing is merely cooling down, in which
+        case keys the provider refused get one more chance (a restriction can be lifted). Only when every key is
         refused is the answer returned, and the caller turns it into a permanent UNAUTHORIZED/BAD_REQUEST.
         """
         response: httpx.Response | None = None
         async with httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as client:
             for round_ in range(RATE_LIMIT_ROUNDS):
-                if self._key_count > 1 and len(self._rejected_keys) >= self._key_count:
-                    self._rejected_keys.clear()  # nothing left to try: give every key one more chance
+                if self._key_count > 1 and self._budget.eligible_now() == 0 and not self._budget.any_cooldown():
+                    await self._budget.reset_refused()  # nothing left to try: give every key one more chance
                 refused: httpx.Response | None = None
                 for _ in range(self._key_count):
                     position, key = next(self._keys)
-                    if key and self._key_count > 1 and key in self._rejected_keys:
-                        continue  # the provider already refused this credential in this process
+                    if key and self._key_count > 1 and not self._budget.may_send(position + 1):
+                        continue  # the budget says this credential is out (refused, or cooling down)
                     headers = {"Authorization": f"Bearer {key}"} if key else {}
                     slot = await self._limiter.acquire(tokens) if self._limiter is not None else None
                     started = time.perf_counter()
@@ -300,25 +304,40 @@ class OpenAICompatibleLLM:
                     except BaseException as exc:
                         if slot is not None and self._limiter is not None:
                             self._limiter.release(slot)  # it never reached the server
+                        await self._note_key(position, key, exc)
                         self._note(None, started, position if key else None, exc)
                         raise
                     self._settle(slot, response)
                     self._note(response, started, position if key else None)
+                    await self._note_key(position, key, response)
                     if response.status_code == 429:
                         continue
                     if self._key_rejected(response) and key and self._key_count > 1:
-                        self._rejected_keys.add(key)
                         refused = response
-                        if len(self._rejected_keys) >= self._key_count:
+                        if self._budget.all_refused():
                             return response  # every key was refused: waiting cannot help
                         continue
                     return response
-                if refused is not None and len(self._rejected_keys) >= self._key_count:
+                if refused is not None and self._budget.all_refused():
                     return refused
                 if round_ + 1 < RATE_LIMIT_ROUNDS:
-                    await asyncio.sleep(_wait_seconds(response, round_))
-        assert response is not None
+                    await self._sleep(_wait_seconds(response, round_))
+        if response is None:
+            raise UpstreamError(
+                SERVICE, "NO_USABLE_KEY", "no usable provider key remains (all are cooling down or refused)"
+            )
         return response
+
+    async def _note_key(self, position: int, key: str, outcome: httpx.Response | BaseException) -> None:
+        """The key budget learns what the provider said about this credential (only the position is recorded)."""
+        if not key:
+            return
+        if isinstance(outcome, BaseException):
+            kind = "timeout" if isinstance(outcome, httpx.TimeoutException) else "unavailable"
+            await self._budget.record(position + 1, kind)
+            return
+        kind, retry_after = classify_response(outcome)
+        await self._budget.record(position + 1, kind, retry_after_s=retry_after)
 
     @staticmethod
     def _key_rejected(response: httpx.Response) -> bool:

@@ -65,6 +65,15 @@ class RateLimiter:
         self.tpm = min(x for x in (self.tpm, tpm) if x is not None) if self.tpm or tpm else None
         self.max_wait_s = min(self.max_wait_s, max_wait_s)
 
+    def retune(self, rpm: int | None, tpm: int | None) -> None:
+        """The key budget recomputed the numbers from the keys that are actually usable (V-16).
+
+        Unlike `tighten` this REPLACES the budgets (the budget owner computes the whole truth, not a lower bound);
+        called from the registry's health callback, after the requests that changed a key's state are done with
+        their acquire: a call in flight keeps the numbers it acquired under.
+        """
+        self.rpm, self.tpm = rpm, tpm
+
     def _purge(self, now: float) -> None:
         while self._used and now - self._used[0].stamp >= WINDOW_S:
             self._used.popleft()

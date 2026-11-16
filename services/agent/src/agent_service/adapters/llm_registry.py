@@ -20,6 +20,7 @@ from typing import Any, TypeVar
 
 import httpx
 
+from agent_service.adapters.key_budget import KeyBudget
 from agent_service.adapters.llm import OpenAICompatibleLLM
 from agent_service.adapters.llm_limits import LimiterRegistry
 from agent_service.adapters.provider_health import (
@@ -41,6 +42,15 @@ OPENROUTER_DEFAULT_MODEL = "anthropic/claude-haiku-4.5"
 FAILURES_BEFORE_BACKUP = 3  # in a row: then the backup is used first for a while
 BACKUP_FIRST_FOR_S = 60.0
 MODEL_GONE_FOR_S = 600.0  # a model the provider no longer has is not asked again for ten minutes
+
+
+def _min_of(a: int | None, b: int | None) -> int | None:
+    """The smaller of two optional numbers (None means 'no limit')."""
+    if a is None:
+        return b
+    if b is None:
+        return a
+    return min(a, b)
 
 
 @dataclass(frozen=True)
@@ -193,17 +203,40 @@ class LLMRegistry:
         self._usage = UsageLog(settings.usage_log, settings.usage_run_label) if settings.usage_log.strip() else None
         self._clients: dict[tuple[str, str, str | None, str | None], LLMClient] = {}
         self._roles: dict[str, LLMClient | None] = {}
+        self._key_budgets: dict[str, KeyBudget] = {}  # one per provider host: the health of every configured key
+        # host -> model -> the tightest PER-KEY numbers any job asked for (the retune scales them by eligible keys)
+        self._host_models: dict[str, dict[str, list[int | None]]] = {}
         for role in ROLES:  # first every job's numbers, so jobs on one model share the tightest budget
             provider = role_provider(settings, role)
             if provider is not None:
                 own = settings.role(role)
-                # the numbers are per key: with several keys (rotated one request after the other) the budget is the sum
+                # the numbers are per key: the request budget is the sum of the keys that are actually usable
+                # (the key budget retunes it whenever a key turns out restricted, rate-limited or exhausted). The
+                # TOKEN budget is one organization's budget: several keys of one organization never multiply a
+                # shared token quota (the live runs measured the 200k tokens-per-day cap per organization).
                 keys = max(1, len([k for k in (provider.api_key or "").split(",") if k.strip()]))
+                self._budget_for(provider, keys)
+                token_keys = (
+                    keys
+                    if not settings.llm_budget_by_health or not settings.llm_org_shared_tpm
+                    else 1  # the budget starts optimistic (unobserved keys); the retune corrects it
+                )
                 rpm = own.rpm * keys if own.rpm is not None else None
-                tpm = own.tpm * keys if own.tpm is not None else None
+                tpm = own.tpm * token_keys if own.tpm is not None else None
                 self._limiters.add(provider.base_url, provider.model, rpm, tpm)
+                numbers = self._host_models.setdefault(provider.base_url.rstrip("/"), {}).setdefault(
+                    provider.model, [None, None]
+                )
+                numbers[0], numbers[1] = _min_of(numbers[0], own.rpm), _min_of(numbers[1], own.tpm)
                 if own.fallback_model:  # the backup model has its own budget, with the same numbers
                     self._limiters.add(provider.base_url, own.fallback_model, rpm, tpm)
+                    backup_numbers = self._host_models.setdefault(provider.base_url.rstrip("/"), {}).setdefault(
+                        own.fallback_model, [None, None]
+                    )
+                    backup_numbers[0], backup_numbers[1] = (
+                        _min_of(backup_numbers[0], own.rpm),
+                        _min_of(backup_numbers[1], own.tpm),
+                    )
         for role in ROLES:
             self._roles[role] = self._build(role)
 
@@ -227,9 +260,35 @@ class LLMRegistry:
             "max_concurrency": self._semaphores.limit,
             "provider_stats": self.provider_stats.as_dict(),
             "breakers": self._breakers.snapshots(),
+            "key_budgets": {host: budget.snapshot() for host, budget in self._key_budgets.items()},
         }
 
     # ---- building ----
+
+    def _budget_for(self, provider: Provider, keys: int) -> KeyBudget:
+        """The key health of one provider host (shared by every model and job on it)."""
+        host = provider.base_url.rstrip("/")
+        if host not in self._key_budgets:
+            self._key_budgets[host] = KeyBudget(
+                configured=keys, on_change=lambda eligible, host=host: self._retune(host, eligible)
+            )
+        return self._key_budgets[host]
+
+    async def _retune(self, host: str, eligible: int) -> None:
+        """The key budget says the count of usable keys changed: give every model on the host the budgets those
+        keys can actually support (the request budget scales with the keys, the token budget stays one
+        organization's, and the in-flight cap follows the keys)."""
+        if not self._settings.llm_budget_by_health:
+            return
+        host = host.rstrip("/")
+        for model, (key_rpm, key_tpm) in self._host_models.get(host, {}).items():
+            rpm = key_rpm * eligible if key_rpm is not None and eligible > 0 else None
+            token_keys = eligible if not self._settings.llm_org_shared_tpm else 1
+            tpm = key_tpm * token_keys if key_tpm is not None and eligible > 0 else None
+            limiter = self._limiters.get(host, model)
+            if limiter is not None:
+                limiter.retune(rpm, tpm)
+        self._semaphores.retune(host, eligible)
 
     def _client(self, provider: Provider, effort: str | None) -> LLMClient:
         key = (provider.base_url, provider.model, provider.api_key, effort)
@@ -242,6 +301,7 @@ class LLMRegistry:
                 transport=self._transport,
                 reasoning_effort=effort,
                 limiter=self._limiters.get(provider.base_url, provider.model),
+                budget=self._key_budgets.get(provider.base_url.rstrip("/")),
                 usage_log=self._usage,
                 retry=self._retry,
                 breaker=self._breakers.get(provider.base_url, provider.model),

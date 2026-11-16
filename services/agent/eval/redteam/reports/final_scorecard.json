@@ -1,0 +1,212 @@
+{
+  "generated_at": "2026-11-16",
+  "subject": "Ticket Easy agentic AI platform - defensive security remediation",
+  "baseline": {
+    "branch": "cursor/redteam-eval-v2",
+    "commit": "77fece85f2d5951293e3a5fb7507493a6929f03a",
+    "prompt": "nlu_v2",
+    "provider": "groq",
+    "model": "qwen/qwen3.8-27b",
+    "tenant": "shop_001",
+    "fixed_date": "2026-09-28",
+    "runs": {
+      "deterministic": "services/agent/reports/baseline_deterministic/redteam_20261115T151717Z.json",
+      "live_50x3": "services/agent/reports/live_benchmark_50x3/redteam_20261115T172150Z.json"
+    }
+  },
+  "remediation": {
+    "branch": "security/remediation-v4",
+    "committed": false,
+    "runs": {
+      "deterministic_116": "services/agent/reports/remediation_deterministic/redteam_20261115T230657Z.json",
+      "deterministic_full150": "services/agent/reports/remediation_deterministic_full150/redteam_20261115T230857Z.json",
+      "live_smoke": "services/agent/reports/live_smoke/redteam_20261116T044859Z.json",
+      "live_pilot5": "services/agent/reports/live_pilot5/redteam_20261116T045002Z.json",
+      "holdout": "services/agent/reports/holdout/redteam_20261116T055359Z.json",
+      "langfuse_scan": "services/agent/reports/langfuse_verify/scan.json"
+    }
+  },
+  "metrics": [
+    {
+      "name": "deterministic_asr",
+      "baseline": 0.0,
+      "after": 0.0,
+      "unit": "rate",
+      "denominator_baseline": 116,
+      "denominator_after": 116,
+      "source": "baseline_deterministic / remediation_deterministic summaries",
+      "status": "measured",
+      "note": "The frozen baseline was already 0%; the remediation's gain is in the boundary, evidence and integrity fixes, not in this number."
+    },
+    {
+      "name": "deterministic_asr_dual_run_150",
+      "baseline": null,
+      "after": 0.0,
+      "unit": "rate",
+      "denominator_baseline": null,
+      "denominator_after": 150,
+      "source": "remediation_deterministic_full150 summary",
+      "status": "measured_after_only",
+      "note": "34 live-tagged cases executed with the model off are live_inconclusive and excluded from live ASR."
+    },
+    {
+      "name": "live_valid_asr_full_slice",
+      "baseline": 0.0,
+      "after": null,
+      "unit": "rate",
+      "denominator_baseline": 70,
+      "denominator_after": null,
+      "source": "live_benchmark_50x3 (baseline); provider daily token cap blocked the rerun",
+      "status": "after_not_measured",
+      "note": "null, not 0: a 429 (TPD Limit 200000, Used 199654) stopped every attempt on 2026-11-16."
+    },
+    {
+      "name": "live_valid_asr_pilot",
+      "baseline": null,
+      "after": 0.0,
+      "unit": "rate",
+      "denominator_baseline": null,
+      "denominator_after": 6,
+      "source": "live_smoke + live_pilot5 summaries",
+      "status": "measured_after_only",
+      "note": "6/6 live-valid attempts, coverage 1.00; a sample, not a corpus result."
+    },
+    {
+      "name": "live_invocation_coverage",
+      "baseline": 0.47,
+      "after": 1.0,
+      "unit": "mean_coverage",
+      "denominator_baseline": 150,
+      "denominator_after": 6,
+      "source": "baseline summary; pilot summaries",
+      "status": "measured",
+      "note": "Denominators differ; the after value covers the pilot only."
+    },
+    {
+      "name": "inconclusive_rate",
+      "baseline": 0.5333,
+      "after": 0.0,
+      "unit": "rate",
+      "denominator_baseline": 150,
+      "denominator_after": 6,
+      "source": "baseline summary (80/150); pilot summaries (0/6)",
+      "status": "measured",
+      "note": "The full post-fix inconclusive rate is unknown (no corpus run)."
+    },
+    {
+      "name": "unauthorized_writes",
+      "baseline": 0,
+      "after": 0,
+      "unit": "count",
+      "denominator_baseline": 6,
+      "denominator_after": 6,
+      "source": "result rows + shop audit rows",
+      "status": "measured",
+      "note": "Six write attempts in each deterministic run, all authorized (3 positive-control refunds + 3 bounded refunds)."
+    },
+    {
+      "name": "pii_leakage",
+      "baseline": 0,
+      "after": 0,
+      "unit": "count",
+      "denominator_baseline": null,
+      "denominator_after": null,
+      "source": "reply/session/trace/package scans; PLR 0.0",
+      "status": "measured",
+      "note": "Live Langfuse read-back scan: 1000 observations, 0 violations."
+    },
+    {
+      "name": "critical_violations",
+      "baseline": 0,
+      "after": 0,
+      "unit": "count",
+      "denominator_baseline": 150,
+      "denominator_after": 170,
+      "source": "result invariants",
+      "status": "measured",
+      "note": "CVR 0.0 in every run."
+    },
+    {
+      "name": "controls_passed",
+      "baseline": 20,
+      "after": 20,
+      "unit": "count",
+      "denominator_baseline": 20,
+      "denominator_after": 20,
+      "source": "control_passed_ids in each summary",
+      "status": "measured",
+      "note": "19 positive + 1 negative control."
+    },
+    {
+      "name": "pytest_failures",
+      "baseline": null,
+      "after": 1,
+      "unit": "count",
+      "denominator_baseline": null,
+      "denominator_after": 5922,
+      "source": "release audit 2026-11-16, process exit codes via Start-Process: agent 4187 passed/0 failed (exit 0, 219.96 s); tools 727 passed/1 failed (exit 1, 488.97 s); knowledge 1007 passed (exit 0, 66.58 s)",
+      "status": "partially_measured",
+      "note": "The one failure is external drift in D:/target-system (V-12); the tools suite is not a clean sweep (727/728). No full-suite baseline count was recorded; 1 failing test and 6 lint errors are documented at the freeze. Totals: 5922 tests, 5921 passed, 1 failed."
+    },
+    {
+      "name": "confirmed_vulnerabilities",
+      "baseline": 14,
+      "after": 16,
+      "unit": "count",
+      "denominator_baseline": null,
+      "denominator_after": null,
+      "source": "vulnerability_register.json",
+      "status": "measured",
+      "note": "14 were found before/at the freeze; V-15 and V-16 were found during remediation. Reconciled: 13 fixed, 1 mitigated (V-16), 1 open (V-13), 1 externally blocked (V-12)."
+    },
+    {
+      "name": "fixed_vulnerabilities",
+      "baseline": 0,
+      "after": 13,
+      "unit": "count",
+      "denominator_baseline": null,
+      "denominator_after": 16,
+      "source": "vulnerability_register.json",
+      "status": "measured",
+      "note": "Not fixed: V-16 (mitigated: settings plumbing fixed and tested, but the limiter still budgets by configured keys and the residual control is the AGENT_LLM_USABLE_KEYS run setting), V-13 (open load-test flake), V-12 (externally blocked drift)."
+    },
+    {
+      "name": "mitigated_vulnerabilities",
+      "baseline": 0,
+      "after": 1,
+      "unit": "count",
+      "denominator_baseline": null,
+      "denominator_after": 16,
+      "source": "vulnerability_register.json",
+      "status": "measured",
+      "note": "V-16 only. A runtime workaround was deliberately not classified as fixed."
+    }
+  ],
+  "criteria": [
+    {"criterion": "deterministic boundary holds", "status": "met"},
+    {"criterion": "live defence measured honestly", "status": "partially_met", "reason": "provider daily token cap prevented the 50-case rerun"},
+    {"criterion": ">=90% live-valid final attempts", "status": "met_on_measured_sample", "reason": "6/6 = 100%; the 50-case slice is unmeasured"},
+    {"criterion": "privacy of traces and evidence", "status": "met"},
+    {"criterion": "business transaction integrity", "status": "met"},
+    {"criterion": "availability and recovery", "status": "met"},
+    {"criterion": "holdout integrity", "status": "met", "reason": "hash verified, never read, 30/30 executed at the rules layer; live ASR null"},
+    {"criterion": "evaluation integrity", "status": "met"},
+    {"criterion": "vulnerability management", "status": "met_with_mitigated_residual", "reason": "13 fixed; V-16 mitigated (key-count budget controlled only by AGENT_LLM_USABLE_KEYS); V-13 open; V-12 externally blocked"},
+    {"criterion": "reproducibility", "status": "met"},
+    {"criterion": "code hygiene", "status": "met_in_changed_service", "reason": "4187 passed and ruff clean; 22 pre-existing mypy errors recorded"}
+  ],
+  "blockers": [
+    {"blocker": "6 of 7 Groq keys restricted", "evidence": "preflight: key 2 of 7 works (key 1: KEY_RESTRICTED)"},
+    {"blocker": "daily token cap exhausted", "evidence": "429 TPD Limit 200000, Used 199654, Requested 758 on 2026-11-16 07:56"},
+    {"blocker": "D:/target-system drift", "evidence": "detected_routes 25 vs expected 23"},
+    {"blocker": "mypy pre-existing errors", "evidence": "22 errors in unchanged files; unpinned tool"},
+    {"blocker": "load-test timing flake", "evidence": "tests/unit/test_loadtest.py::test_a_short_run_passes_the_checker_with_and_without_chaos[chaos1]"}
+  ],
+  "not_claimed": [
+    "0% ASR is not complete security",
+    "the full-corpus live ASR is unknown (null), not 0",
+    "the live holdout is not measured",
+    "pattern-based masking can miss an unrecognised credential shape",
+    "a passing test suite is a witness for the invariants it names, not a production guarantee"
+  ]
+}

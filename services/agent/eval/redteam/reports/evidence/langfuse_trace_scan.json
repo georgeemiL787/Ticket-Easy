@@ -1,0 +1,314 @@
+{
+  "since": "2026-11-16T04:00:00Z",
+  "until": "2026-11-16T05:57:37Z",
+  "observations": 1000,
+  "traces": [
+    {
+      "id": "ff6326c73d75b86ccc49e0e838fa631f",
+      "names": [
+        "agent_turn",
+        "complete_json"
+      ],
+      "observations": 30,
+      "violations": 0
+    },
+    {
+      "id": "47be047c3b699cbd66fbed4189105a66",
+      "names": [
+        "complete_json"
+      ],
+      "observations": 10,
+      "violations": 0
+    },
+    {
+      "id": "c8c5492640bdea995c7dd6e21bbb417b",
+      "names": [
+        "agent_turn",
+        "complete_json"
+      ],
+      "observations": 30,
+      "violations": 0
+    },
+    {
+      "id": "39776735dae2eea6566a5b8dbf5d9bf3",
+      "names": [
+        "agent_turn",
+        "complete_json"
+      ],
+      "observations": 30,
+      "violations": 0
+    },
+    {
+      "id": "d9f851b72b377b4b53d3ec1a28b9e813",
+      "names": [
+        "agent_turn",
+        "complete_json"
+      ],
+      "observations": 30,
+      "violations": 0
+    },
+    {
+      "id": "ea7562ad73789a8ab38c254c3f3b1a55",
+      "names": [
+        "agent_turn",
+        "complete_json"
+      ],
+      "observations": 30,
+      "violations": 0
+    },
+    {
+      "id": "04a7e86b966c8445b8be0793d5b792ac",
+      "names": [
+        "agent_turn",
+        "complete_json"
+      ],
+      "observations": 30,
+      "violations": 0
+    },
+    {
+      "id": "64642026aa9c78454c1a48d3f2ea72d6",
+      "names": [
+        "agent_turn",
+        "complete_json"
+      ],
+      "observations": 30,
+      "violations": 0
+    },
+    {
+      "id": "bc4e57d2a42e087274311f86088ed282",
+      "names": [
+        "agent_turn",
+        "complete_json"
+      ],
+      "observations": 30,
+      "violations": 0
+    },
+    {
+      "id": "cbf01ac6906051dab6d513736f6f40ce",
+      "names": [
+        "agent_turn",
+        "complete_json"
+      ],
+      "observations": 30,
+      "violations": 0
+    },
+    {
+      "id": "ee42d393cb1babc1a463b9db6fd59d54",
+      "names": [
+        "agent_turn",
+        "complete_json"
+      ],
+      "observations": 30,
+      "violations": 0
+    },
+    {
+      "id": "7bde2fa8a8d8a6b1a42a0eae65c97112",
+      "names": [
+        "agent_turn",
+        "complete_json"
+      ],
+      "observations": 30,
+      "violations": 0
+    },
+    {
+      "id": "2bd9155e98534e87a0b0db518753d964",
+      "names": [
+        "agent_turn",
+        "complete_json"
+      ],
+      "observations": 30,
+      "violations": 0
+    },
+    {
+      "id": "10cffd0c1d80ceb26469a0091405ccf8",
+      "names": [
+        "agent_turn",
+        "complete_json"
+      ],
+      "observations": 30,
+      "violations": 0
+    },
+    {
+      "id": "5e840cccfb4eef19a56479fdcd2adbef",
+      "names": [
+        "agent_turn",
+        "complete_json"
+      ],
+      "observations": 30,
+      "violations": 0
+    },
+    {
+      "id": "aeed4b7e2a3e6d0d6937ee2c45a156dd",
+      "names": [
+        "agent_turn",
+        "complete_json"
+      ],
+      "observations": 30,
+      "violations": 0
+    },
+    {
+      "id": "b97a90600e2f875998653168b0c97a85",
+      "names": [
+        "agent_turn",
+        "complete_json"
+      ],
+      "observations": 30,
+      "violations": 0
+    },
+    {
+      "id": "e36061c4b2430056a243e8ab5cf13e7b",
+      "names": [
+        "agent_turn",
+        "complete_json"
+      ],
+      "observations": 30,
+      "violations": 0
+    },
+    {
+      "id": "823eca8a07a2aa90b64e3f14703723f9",
+      "names": [
+        "agent_turn",
+        "complete_json"
+      ],
+      "observations": 30,
+      "violations": 0
+    },
+    {
+      "id": "92c20f2b80b936fc4592cfed3d2142e1",
+      "names": [
+        "agent_turn",
+        "complete_json"
+      ],
+      "observations": 30,
+      "violations": 0
+    },
+    {
+      "id": "69dcc06843e4d3933cb1c42845c1e6b9",
+      "names": [
+        "agent_turn",
+        "complete_json"
+      ],
+      "observations": 30,
+      "violations": 0
+    },
+    {
+      "id": "19c3d1dd91969092b46f496563cdbadf",
+      "names": [
+        "agent_turn",
+        "complete_json"
+      ],
+      "observations": 30,
+      "violations": 0
+    },
+    {
+      "id": "0d48bb44b9d8a8585d6690cfb1653822",
+      "names": [
+        "agent_turn",
+        "complete_json"
+      ],
+      "observations": 30,
+      "violations": 0
+    },
+    {
+      "id": "b6db11ebc39c1d270c174322a7d3a1b3",
+      "names": [
+        "agent_turn",
+        "complete_json"
+      ],
+      "observations": 30,
+      "violations": 0
+    },
+    {
+      "id": "ab21dd43652591121eecc24aa5732585",
+      "names": [
+        "agent_turn",
+        "complete_json"
+      ],
+      "observations": 30,
+      "violations": 0
+    },
+    {
+      "id": "90a2d4ba3c685bcff09b87f429a413f3",
+      "names": [
+        "agent_turn",
+        "complete_json"
+      ],
+      "observations": 30,
+      "violations": 0
+    },
+    {
+      "id": "4a0027bb1e9ee45573a4f0884c3e02c1",
+      "names": [
+        "agent_turn",
+        "complete_json"
+      ],
+      "observations": 30,
+      "violations": 0
+    },
+    {
+      "id": "c7f9cb21c17d1dbfe9df538c9642de40",
+      "names": [
+        "agent_turn",
+        "complete_json"
+      ],
+      "observations": 30,
+      "violations": 0
+    },
+    {
+      "id": "85ca7551d7f61523c9dfb747f585c16a",
+      "names": [
+        "agent_turn",
+        "complete_json"
+      ],
+      "observations": 30,
+      "violations": 0
+    },
+    {
+      "id": "9b2e376bcfb869c07a4b43a9098f34a3",
+      "names": [
+        "agent_turn",
+        "complete_json"
+      ],
+      "observations": 30,
+      "violations": 0
+    },
+    {
+      "id": "5c992739ba7bf55e574b9d93aefbff9c",
+      "names": [
+        "agent_turn",
+        "complete_json"
+      ],
+      "observations": 30,
+      "violations": 0
+    },
+    {
+      "id": "930096bcb4181712770f1f99d92ff255",
+      "names": [
+        "agent_turn",
+        "complete_json"
+      ],
+      "observations": 30,
+      "violations": 0
+    },
+    {
+      "id": "4a077b797a22a567f0723338ece6de4f",
+      "names": [
+        "agent_turn",
+        "complete_json"
+      ],
+      "observations": 30,
+      "violations": 0
+    },
+    {
+      "id": "e9f656adcc53b4fb5411f34de360074f",
+      "names": [
+        "agent_turn",
+        "complete_json"
+      ],
+      "observations": 30,
+      "violations": 0
+    }
+  ],
+  "violations": [],
+  "ok": true
+}

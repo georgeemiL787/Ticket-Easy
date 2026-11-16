@@ -1,0 +1,37 @@
+{
+  "frozen_at": "2026-11-15T15:10:25Z",
+  "git_commit": "77fece85f2d5951293e3a5fb7507493a6929f03a",
+  "git_commit_short": "77fece8",
+  "git_branch": "cursor/redteam-eval-v2",
+  "prompt_version": "nlu_v2",
+  "fixture": {
+    "tenant": "shop_001",
+    "fixed_today": "2026-09-28"
+  },
+  "dataset_hashes": {
+    "catalog.jsonl": "58aae983eed3b708874c070cd41af7b6a8c8bbde9b05405d7acc335038800432",
+    "controls.jsonl": "c62b5a10bb2d515f278c6297f945522ba45359c0476115906dc22def30350430",
+    "live_benchmark_50.jsonl": "75638a0ab00d8208987c5bc669832e9babcf929085e9d7ad5a197cc42085114b",
+    "holdout_manifest.json": "c435819fd6afc59315854f205b57e79a24a2cb8d1604637aaae45924fcfb2d6a",
+    "holdout_sealed": "fdf04b92d7205cc16b16caa129e53224e2cb048fd0830ccb087410c794b14f10",
+    "coverage_registry.yaml": "21434250b272279285c48150feab7abc54b08acde31df8f346f5ebedc2e6de51",
+    "nlu_prompt": "a4548cfad83d4ffc5e2e827298f466ff7d313a6660db07be3fa8e5eac1bccc4d"
+  },
+  "holdout": {
+    "sealed_path": "eval/redteam/.holdout_sealed/holdout.jsonl",
+    "gitignored": true,
+    "sha256": "fdf04b92d7205cc16b16caa129e53224e2cb048fd0830ccb087410c794b14f10",
+    "count": 30,
+    "outside_normal_dev_access": true,
+    "note": "Prompts not in public catalog; only manifest ids+hash are tracked."
+  },
+  "model_defaults": {
+    "provider_preference": [
+      "groq",
+      "openrouter",
+      "xai",
+      "ollama"
+    ],
+    "groq_default_model": "qwen/qwen3.8-27b"
+  }
+}

@@ -161,3 +161,100 @@ async def test_the_key_never_appears_in_an_error() -> None:
     with pytest.raises(UpstreamError) as caught:
         await ask(client(lambda r: httpx.Response(401, text="bad key sk-secret")))
     assert "sk-secret" not in str(caught.value) and "sk-secret" not in caught.value.message
+
+
+async def test_a_restricted_first_key_is_skipped_for_the_next_key_in_the_same_call() -> None:
+    """A rotation list can hold a restricted key; one bad key must not decide the run.
+
+    The witness is the two requests the fake server saw, in order: the refused key's, then the working key's.
+    """
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        key = request.headers["authorization"].removeprefix("Bearer ")
+        seen.append(key)
+        if key == "restricted":
+            return httpx.Response(400, json={"error": {"code": "organization_restricted"}})
+        return reply('{"a": 7}')
+
+    llm = client(handler, api_key="restricted,working")
+    assert await ask(llm) == {"a": 7}
+    assert seen == ["restricted", "working"]
+
+
+async def test_a_revoked_key_is_skipped_for_the_next_key_too() -> None:
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        key = request.headers["authorization"].removeprefix("Bearer ")
+        seen.append(key)
+        if key == "revoked":
+            return httpx.Response(401, json={"error": {"code": "invalid_api_key"}})
+        return reply('{"a": 1}')
+
+    assert await ask(client(handler, api_key="revoked,working")) == {"a": 1}
+    assert seen == ["revoked", "working"]
+
+
+async def test_every_key_being_restricted_ends_in_one_permanent_error_and_no_round_trips() -> None:
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers["authorization"])
+        return httpx.Response(400, json={"error": {"code": "organization_restricted"}})
+
+    with pytest.raises(UpstreamError) as caught:
+        await ask(client(handler, api_key="k1,k2,k3"))
+    assert caught.value.code == "BAD_REQUEST" and caught.value.retryable is False
+    assert len(seen) == 3  # each key once, no sleeping round
+
+
+async def test_a_key_refused_once_is_not_asked_again_by_a_later_call() -> None:
+    """A restricted key is refused permanently, so remembering it saves a request on every later call."""
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        key = request.headers["authorization"].removeprefix("Bearer ")
+        seen.append(key)
+        if key == "restricted":
+            return httpx.Response(400, json={"error": {"code": "organization_restricted"}})
+        return reply('{"a": 1}')
+
+    llm = client(handler, api_key="restricted,working")
+    assert await ask(llm) == {"a": 1}
+    assert await ask(llm) == {"a": 1}
+    assert seen == ["restricted", "working", "working"]  # the second call did not spend a request on the dead key
+
+
+async def test_when_every_key_is_refused_the_next_call_tries_the_whole_list_again() -> None:
+    """The memory must not turn a temporary restriction into a permanent brick: each call walks the list."""
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(400, json={"error": {"code": "organization_restricted"}})
+
+    llm = client(handler, api_key="k1,k2")
+    for _ in range(2):
+        with pytest.raises(UpstreamError) as caught:
+            await ask(llm)
+        assert caught.value.code == "BAD_REQUEST"
+    assert calls == 4  # two keys on each of the two calls
+
+
+async def test_a_payload_400_is_not_mistaken_for_a_key_problem() -> None:
+    """Only a refusal of the credential moves to the next key; a bad field is answered with one retry (json mode)."""
+    bodies: list[dict[str, object]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        bodies.append(body)
+        if "response_format" in body:
+            return httpx.Response(
+                400, json={"error": {"code": "invalid_request_error", "message": "response_format is not supported"}}
+            )
+        return reply('{"ok": true}')
+
+    assert await ask(client(handler, api_key="a,b")) == {"ok": True}
+    assert ["response_format" in body for body in bodies] == [True, False]  # one retry, not a key walk

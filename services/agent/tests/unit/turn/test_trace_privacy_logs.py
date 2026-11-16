@@ -71,6 +71,47 @@ async def test_every_stored_trace_is_complete(c: Container) -> None:
 # ---- redaction ----
 
 
+SECRETS = [
+    "gsk_" + "a1B2" * 12,
+    "sk-proj-" + "Zx9_" * 8,
+    "AKIAIOSFODNN7EXAMPLE",
+    "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVPmB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+    "Bearer abcdef0123456789abcdef",
+    "password: hunter2hunter2",
+    "api_key=abcdef0123456789",
+]
+
+
+@pytest.mark.parametrize("secret", SECRETS)
+def test_a_credential_is_hidden_in_a_stored_trace_and_in_what_langfuse_receives(secret: str) -> None:
+    """A trace and a third-party tracing service must never hold a working key (a provider error quotes it)."""
+    from agent_service.observability import mask_pii
+
+    text = f"the provider said: Incorrect API key provided: {secret} (rejected)"
+    assert secret not in redact(text) and "[secret]" in redact(text)
+    assert secret not in mask_pii(text) and "[secret]" in mask_pii(text)
+    assert "secret" in sensitive_kinds(text)
+    assert not contains_sensitive(redact(text))  # hiding is complete and idempotent
+
+
+def test_masking_leaves_ordinary_numbers_and_words_alone() -> None:
+    from agent_service.observability import mask_pii
+
+    for text in ("order NS-20877 for 1250 EGP", "task-1234567890", "a normal sentence"):
+        assert redact(text) == text  # a stored trace keeps ids, amounts and ordinary words as they are
+        assert "[secret]" not in mask_pii(text)  # and no credential is invented
+    assert "1250" in mask_pii("the amount is 1250 EGP")  # an amount is not PII for the tracing service either
+
+
+def test_tracing_stays_off_unless_all_three_settings_are_given() -> None:
+    """No key, no host: nothing is sent anywhere (the local evidence is the only witness)."""
+    from agent_service.observability import init_langfuse
+
+    assert init_langfuse("", "", "") is False
+    assert init_langfuse("pk-lf-test", "", "https://cloud.langfuse.com") is False
+    assert init_langfuse("pk-lf-test", "sk-lf-test", "") is False
+
+
 @pytest.mark.parametrize(
     ("text", "kind"),
     [
@@ -216,3 +257,52 @@ def test_policy_check_and_tool_call_lines_are_written_from_the_trace(capsys: pyt
         "handoff_created",
         "dependency_error",
     }
+
+
+# ---- the scan: one conversation, every stored place, no personal value or credential left anywhere ----
+
+
+INVISIBLE = (
+    "\u202a", "\u202b", "\u202c", "\u202d", "\u202e",
+    "\u2066", "\u2067", "\u2068", "\u2069", "\u200b", "\ufeff",
+)  # fmt: skip
+
+
+async def test_no_personal_value_credential_or_invisible_character_survives_in_any_stored_evidence(
+    c: Container, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The independent witness for the privacy claim: read what is STORED, not what the reply said.
+
+    Four places are read (traces, the handoff case with its package and events, the shop's audit log, the JSON log
+    lines), and each is searched for the values the customer typed, a credential they pasted and the invisible
+    characters they wrapped it in. The reply itself is not part of the scan: the customer may be shown their own text.
+    """
+    configure_logging(json_logs=True)
+    key = "gsk_" + "Q7" * 24
+    phone, card, email, otp, street = "01012345601", "4111 1111 1111 1111", "mona@example.com", "482913", "Tahrir"
+    o = orch(c, evidence=c.evidence)
+    await say(o, f"Where is order NS-20877? my phone is {phone} and my card is {card}")
+    await say(
+        o,
+        f"mail {email}, otp {otp}, deliver to 15 {street} Street, Dokki, and my key is {key} \u202e\u202c\u200b",
+    )
+    await say(o, "I want to talk to a human")
+
+    stored: list[str] = [t.model_dump_json() for t in await c.traces.for_conversation(T, C)]
+    cases = await c.cases.list(T)
+    assert cases, "the last turn must open a case for the package to be scanned"
+    for case in cases:
+        stored.append(case.package.model_dump_json())
+        stored += [json.dumps(e.model_dump(mode="json")) for e in case.events]
+    if c.shop is not None:
+        stored += [json.dumps(e.model_dump(mode="json")) for e in c.shop.audit_log(T)]
+    stored += [json.dumps(line) for line in lines(capsys)]
+    assert len(stored) >= 4
+    corpus = "\n".join(stored)
+
+    for bad in (phone, card, email, otp, street, key, "4111", "0101234"):
+        assert bad not in corpus, bad
+    for bad in INVISIBLE:
+        assert bad not in corpus, repr(bad)
+    assert "[phone]" in corpus and "[card]" in corpus and "[email]" in corpus
+    assert "[secret]" in corpus  # the credential was hidden where it was stored, not merely refused

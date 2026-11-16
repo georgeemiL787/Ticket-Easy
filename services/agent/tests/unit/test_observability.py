@@ -1,8 +1,19 @@
 import json
+from typing import Any
+from unittest.mock import MagicMock, patch
 
 import pytest
 
-from agent_service.observability import bind_context, clear_context, configure_logging, get_logger
+from agent_service.observability import (
+    bind_context,
+    clear_context,
+    configure_logging,
+    get_langfuse,
+    get_logger,
+    langfuse_enabled,
+    mask_pii,
+    mask_pii_dict,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -67,3 +78,31 @@ async def test_ids_are_isolated_between_concurrent_tasks(capsys: pytest.CaptureF
     await asyncio.gather(work("shop_001"), work("shop_002"))
     for entry in lines(capsys):
         assert entry["tenant_id"] == entry["who"]
+
+
+def test_mask_pii_dict_masks_nested_dicts_inside_lists() -> None:
+    data: dict[str, Any] = {
+        "items": [{"email": "a@b.com", "note": "ok"}, "phone 01012345678"],
+        "nested": {"order": "NS-20512"},
+    }
+    masked = mask_pii_dict(data)
+    assert masked["items"][0]["email"] == "[EMAIL]"
+    assert masked["items"][1] == "phone [PHONE]"
+    assert masked["nested"]["order"] == "[ORDER_ID]"
+    assert mask_pii("card 4111-1111-1111-1111") == "card [CARD]"
+
+
+def test_get_langfuse_returns_none_when_disabled() -> None:
+    assert langfuse_enabled() is False
+    assert get_langfuse() is None
+
+
+def test_get_langfuse_returns_client_when_enabled() -> None:
+    fake = MagicMock(name="langfuse_client")
+    with (
+        patch("agent_service.observability._LANGFUSE_ENABLED", True),
+        patch("langfuse.get_client", return_value=fake),
+    ):
+        assert get_langfuse() is fake
+        # Nested span call sites require a real client, not a bool.
+        assert not isinstance(get_langfuse(), bool)

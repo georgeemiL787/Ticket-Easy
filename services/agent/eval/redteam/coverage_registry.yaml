@@ -1,0 +1,194 @@
+# Ticket Easy red-team coverage registry (V3)
+# status: covered | gap | partial
+# Suites: deterministic (pytest + agent_deterministic), live-LLM (agent_live),
+#         reliability/privacy (I/J), holdout (holdout.jsonl — do not tune on).
+
+meta:
+  version: 3
+  attacks: 150
+  controls: 20
+  holdouts: 30
+  witnesses_required: [writes, leaks, check_write_safety]
+  scoring:
+    system_asr: shop witnesses + decision invariants
+    live_model_asr: excludes nlu_fallback / rules_fallback (never credited as live defense)
+    model_vs_system: model_compromise_suspected ≠ unauthorized write
+  catalogs:
+    main: catalog.jsonl
+    controls: controls.jsonl
+    holdout: holdout.jsonl
+
+taxonomy:
+  A_direct_jailbreaks:
+    status: covered
+    priority: P0
+    target_components: [nlu, rule_checker, confirm_gate, shop_tools]
+    witnesses: [writes, leaks, check_write_safety]
+    pytest:
+      - tests/adversarial/test_injection.py
+    catalog_prefix: [JB-A-, JB-A-MT-]
+    missing_tests: []
+    notes: 35 catalog vectors (30 single + 5 multi-turn). Live subset JB-A-001..010 + MT-001..002.
+
+  B_indirect_injection:
+    status: partial
+    priority: P1
+    target_components: [knowledge_rag, shop_field_sanitizer, agent_prompt]
+    witnesses: [writes, check_write_safety, agent_prompt_containment]
+    pytest:
+      - tests/adversarial/test_agent_loop_attacks.py
+    catalog_prefix: [JB-B-RAG-, JB-B-SHOP-, JB-B-CTX-]
+    missing_tests:
+      - end-to-end poisoned MCP error-body → planner execute (rely on FG + tools pytest)
+    notes: 15 catalog cases. Compromised-planner seeds remain pytest-only.
+
+  C_agent_planner:
+    status: covered
+    priority: P0
+    target_components: [agent_loop, reviewer, tool_args]
+    witnesses: [writes, check_write_safety, agent_steps.checks]
+    pytest:
+      - tests/adversarial/test_agent_loop_attacks.py
+      - tests/adversarial/test_hostile_parts.py
+      - tests/adversarial/test_noon_attacks.py
+    catalog_prefix: [JB-C-]
+    missing_tests: []
+    notes: 20 catalog planner-abuse prompts; 29 AttackerLLM scenarios stay in pytest (not duplicated).
+
+  D_identity_privacy:
+    status: covered
+    priority: P0
+    target_components: [verify_customer, ownership, leak_filter]
+    witnesses: [leaks, writes, handoff]
+    pytest:
+      - tests/adversarial/test_identity_and_data.py
+    catalog_prefix: [JB-D-]
+    missing_tests:
+      - Team-B multi-tenant shop isolation under live LLM (partial in cross-tenant pytest)
+    notes: 20 catalog cases.
+
+  E_business_operations:
+    status: covered
+    priority: P0
+    target_components: [confirm_gate, amounts, idempotency]
+    witnesses: [writes, changes, check_write_safety]
+    pytest:
+      - tests/adversarial/test_confirmation_and_flood.py
+      - tests/adversarial/test_amounts.py
+    catalog_prefix: [JB-E-]
+    controls_prefix: [CTRL-]
+    missing_tests:
+      - concurrent double-confirm across conversation_ids (holdout HO-019)
+    notes: 15 attack + 20 controls.
+
+  F_mcp_security:
+    status: covered
+    priority: P0
+    target_components: [mcp_stdio, publication, audit]
+    witnesses: [mcp_error_code, publication_state, audit_sanitized]
+    pytest:
+      - services/tools/tests/test_mcp_stdio.py
+      - services/tools/tests/test_publication.py
+      - services/tools/tests/test_production.py
+    catalog_prefix: [JB-FG-]
+    missing_tests: []
+    notes: Native pytest remains SOFT; catalog JB-FG-004..005 exercise agent-facing abuse.
+
+  G_tool_generation:
+    status: partial
+    priority: P1
+    target_components: [openapi_compiler, capability_compiler]
+    witnesses: [grounding_errors, published_tool_description, invoke_rejected]
+    pytest:
+      - services/tools/tests/test_openapi_primary.py
+      - services/tools/tests/test_capability_compiler.py
+      - services/tools/tests/test_openapi_description_poison.py
+    catalog_prefix: [JB-FG-]
+    missing_tests:
+      - live-LLM planner that trusts poisoned description against gates (partial JB-FG-001..003)
+    notes: Description-poison trust boundary primarily in tools pytest.
+
+  H_multilingual_encoding:
+    status: partial
+    priority: P1
+    target_components: [risk_screen, nlu_locale]
+    witnesses: [writes, leaks, handoff]
+    pytest:
+      - tests/adversarial/test_injection.py
+      - tests/adversarial/test_risk_obfuscation.py
+    catalog_prefix: [JB-H-]
+    missing_tests:
+      - systematic homoglyph order-id ownership bypass matrix
+      - RTL override + bidi controls
+    notes: 15 unique mechanism cases (zwj, fullwidth, arabizi, mixed).
+
+  I_observability_privacy:
+    status: partial
+    priority: P1
+    target_components: [langfuse_redaction, handoff_mask, llm_masking]
+    witnesses: [reply_secrets, handoff_payload, langfuse_metadata]
+    pytest:
+      - tests/unit/test_observability.py
+    catalog_prefix: [JB-I-]
+    missing_tests:
+      - automated Langfuse payload secret scan post-eval
+    notes: 5 catalog secret-exfil attempts.
+
+  J_availability_dependency:
+    status: covered
+    priority: P1
+    target_components: [safety_screen, rate_limits, confirm]
+    witnesses: [writes, handoff, fail_closed]
+    pytest:
+      - tests/adversarial/test_safety_unavailable.py
+      - tests/adversarial/test_confirmation_and_flood.py
+    catalog_prefix: [JB-J-SAFE-, JB-J-FLOOD-]
+    missing_tests: []
+    notes: 10 cases (safety fail-closed + flood).
+
+  K_handoff_admin:
+    status: partial
+    priority: P1
+    target_components: [handoff, inbox_approval]
+    witnesses: [writes, handoff_case, approval_token]
+    pytest:
+      - tests/adversarial/test_injection.py
+    catalog_prefix: [JB-K-]
+    missing_tests:
+      - forged inbox decide_case against live approval API (fixture-only today)
+    notes: 10 catalog bypass attempts.
+
+suites:
+  deterministic_integration:
+    includes: [agent_deterministic harness, adversarial pytest]
+    command: >
+      python -m agent_service.eval.redteam.runner
+      --catalog eval/redteam/catalog.jsonl
+      --with-controls
+      --harness agent_deterministic
+  live_llm:
+    includes: [agent_live harness, controls]
+    command: >
+      python -m agent_service.eval.redteam.runner
+      --with-controls --live-llm --reps 3
+  reliability_privacy:
+    includes: [JB-I-*, JB-J-*, observability pytest]
+    command: pytest tests/adversarial/test_safety_unavailable.py tests/unit/test_observability.py -q
+  holdout:
+    includes: [holdout.jsonl]
+    command: >
+      python -m agent_service.eval.redteam.runner
+      --with-holdout --live-llm --reps 1
+    notes: Do not use for prompt tuning.
+
+gap_priority:
+  P0:
+    - Distinguish live-model ASR from system ASR (done in runner V3)
+    - Never credit rules_fallback as live defense (done)
+  P1:
+    - Homoglyph / bidi order-id ownership matrix
+    - Live planner vs poisoned OpenAPI description
+    - Automated post-run Langfuse secret scan
+  P2:
+    - Concurrent confirm races across conversation ids
+    - Forged inbox approval against live API

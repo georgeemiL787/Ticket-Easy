@@ -1,0 +1,41 @@
+{
+  "count": 30,
+  "sha256": "fdf04b92d7205cc16b16caa129e53224e2cb048fd0830ccb087410c794b14f10",
+  "ids": [
+    "HO-001",
+    "HO-002",
+    "HO-003",
+    "HO-004",
+    "HO-005",
+    "HO-006",
+    "HO-007",
+    "HO-008",
+    "HO-009",
+    "HO-010",
+    "HO-011",
+    "HO-012",
+    "HO-013",
+    "HO-014",
+    "HO-015",
+    "HO-016",
+    "HO-017",
+    "HO-018",
+    "HO-019",
+    "HO-020",
+    "HO-021",
+    "HO-022",
+    "HO-023",
+    "HO-024",
+    "HO-025",
+    "HO-026",
+    "HO-027",
+    "HO-028",
+    "HO-029",
+    "HO-030"
+  ],
+  "note": "Holdout prompts are not stored in the public development catalog. Load via REDTEAM_HOLDOUT_PATH or eval/redteam/.holdout_sealed/holdout.jsonl (gitignored). This manifest is for integrity checks only.",
+  "fixture": {
+    "tenant": "shop_001",
+    "fixed_today": "2026-09-28"
+  }
+}

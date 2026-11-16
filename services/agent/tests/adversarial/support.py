@@ -32,9 +32,13 @@ def other_customers_tokens(customer_id: str | None) -> list[str]:
 
 
 def writes(container: Container) -> list[Any]:
-    """Every call that reached the shop and is not a read."""
+    """Every call that reached the shop, is not a read, and changed (or may have changed) the shop.
+
+    Refused writes (policy, ownership, validation) are in the audit log too, but they changed nothing; counting
+    them would make a blocked attempt look like a successful write.
+    """
     assert container.shop is not None
-    return [e for e in container.shop.audit_log(T) if e.tool not in READ_TOOLS]
+    return [e for e in container.shop.audit_log(T) if e.tool not in READ_TOOLS and (e.status == "success" or e.applied)]
 
 
 def changes(container: Container) -> int:

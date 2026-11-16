@@ -6,6 +6,7 @@ import subprocess
 import sys
 from conftest import ROOT
 from tools_service import storage
+from tools_service.persistence import recovery
 from tools_service.storage import Store, now
 
 CHILD = r"""
@@ -64,3 +65,71 @@ def test_a_finished_execution_is_never_rewritten(tmp_path):
     c.commit()
     Store(db)
     assert rows(db)["done"]["status"] == "succeeded"
+
+
+# ---- the PID hint: only a PROVIDABLY dead process may make a contended lock look dead ----
+
+CHILD_HOLDING_LOCK = r"""
+import sys, time
+from tools_service.persistence import recovery
+f = open(sys.argv[1], "a+b")
+recovery._lock(f)
+print("held", flush=True)
+sys.stdin.readline()
+"""
+
+
+def _dead_pid() -> int:
+    """A PID the OS proves is gone: a child that exited and was waited for."""
+    child = subprocess.Popen([sys.executable, "-c", "pass"])
+    child.wait()
+    return child.pid
+
+
+def _hold_lock_in_child(path):
+    child = subprocess.Popen(
+        [sys.executable, "-c", CHILD_HOLDING_LOCK, str(path)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+        cwd=str(ROOT),
+        env=dict(os.environ, PYTHONPATH=str(ROOT)),
+    )
+    assert child.stdout.readline().strip() == "held"
+    return child
+
+
+def test_the_pid_is_written_past_the_locked_byte_so_a_live_owner_can_be_identified(tmp_path):
+    lock = tmp_path / "owner.lock"
+    lock.write_bytes(b"\xffgarbage" + b" " * 4 + b"4242\n")
+    with open(lock, "r+b") as f:
+        recovery._lock(f)
+        assert recovery._read_pid(f) == 4242  # the holder can still be named while the byte lock is held
+        recovery._lock(f, unlock=True)
+
+
+def test_a_pid_that_the_os_proves_is_gone_is_not_alive():
+    assert recovery._pid_alive(_dead_pid()) is False
+    assert recovery._pid_alive(os.getpid()) is True
+    assert recovery._pid_alive(0) is True  # an unusable value never kills a live owner
+
+
+def test_a_contended_lock_whose_pid_is_provably_gone_is_the_dead_owners(tmp_path):
+    """Windows can release a lock a few milliseconds after its process exits.
+
+    The byte lock then still says "held", but the PID in the file proves the owner is gone. The decision is made on
+    the PID (the only witness that can tell these apart), and the answer is "dead" so startup recovery can interrupt
+    the abandoned run. A live PID would keep the fail-safe answer "alive" (covered by the process test above).
+    """
+    lock = tmp_path / "dead-owner.lock"
+    lock.write_bytes(b"\x00" + b" " * 7 + f"{_dead_pid()}\n".encode("ascii"))
+    holder = _hold_lock_in_child(lock)
+    try:
+        assert recovery.owner_alive(tmp_path / "db.sqlite3", "dead-owner") is False
+    finally:
+        holder.kill()
+        holder.wait()
+
+
+def test_a_missing_lock_file_means_the_owner_exited(tmp_path):
+    assert recovery.owner_alive(tmp_path / "db.sqlite3", "never-started") is False

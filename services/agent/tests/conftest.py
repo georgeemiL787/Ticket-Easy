@@ -60,7 +60,12 @@ def shop(container: Container) -> SimulatedShop:
 
 @pytest.fixture
 def call(shop: SimulatedShop) -> Callable[..., Awaitable[ToolResult]]:
-    """call("get_order", {"order_id": "NS-20877"}): a call with fresh ids; policy=None omits the policy id."""
+    """call("get_order", {"order_id": "NS-20877"}): a call with fresh ids; policy=None omits the policy id.
+
+    By default the call acts as the owner of the order/customer in the arguments (the real core only calls a shop
+    after it verified the customer). Pass acting=<customer id> to impersonate a verified customer, or acting=None to
+    make the call without a verified identity.
+    """
     numbers = itertools.count(1)
 
     async def _call(
@@ -71,16 +76,28 @@ def call(shop: SimulatedShop) -> Callable[..., Awaitable[ToolResult]]:
         key: str | None = None,
         policy: str | None = "pol-1",
         approval: str | None = None,
+        acting: str | None | Literal["auto"] = "auto",
     ) -> ToolResult:
+        args = arguments or {}
+        resolved = acting
+        if resolved == "auto":
+            order_id = args.get("order_id")
+            if isinstance(order_id, str) and order_id:
+                found = shop.order("shop_001", order_id)
+                resolved = found["customer_id"] if found else None
+            else:
+                customer_id = args.get("customer_id")
+                resolved = customer_id if isinstance(customer_id, str) and customer_id else None
         n = next(numbers)
         request = ToolCallRequest(
             request_id=f"req-{n}",
             tool=tool,
-            arguments=arguments or {},
+            arguments=args,
             idempotency_key=key or f"idem-{n}",
             policy_request_id=policy,
             approval_id=approval,
             actor=actor,
+            acting_customer_id=resolved,
         )
         return await shop.call_tool("shop_001", request)
 

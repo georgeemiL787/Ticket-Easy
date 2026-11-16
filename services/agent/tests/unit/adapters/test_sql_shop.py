@@ -3,7 +3,7 @@ shop."""
 
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pytest
 
@@ -29,11 +29,26 @@ def shop(db_dir: Path | None = None) -> SimulatedShop:
 
 
 async def call(
-    s: SimulatedShop, tool: str, args: dict[str, Any], *, key: str | None = None, policy: bool = False
+    s: SimulatedShop,
+    tool: str,
+    args: dict[str, Any],
+    *,
+    key: str | None = None,
+    policy: bool = False,
+    acting: str | None | Literal["auto"] = "auto",
 ) -> ToolResult:
+    resolved = acting
+    if resolved == "auto":
+        order_id = args.get("order_id")
+        if isinstance(order_id, str) and order_id:
+            found = s.order(T, order_id)
+            resolved = found["customer_id"] if found else None
+        else:
+            customer_id = args.get("customer_id")
+            resolved = customer_id if isinstance(customer_id, str) and customer_id else None
     request = ToolCallRequest(
         request_id="r", tool=tool, arguments=args, idempotency_key=key or f"{tool}-{sorted(args.items())}",
-        policy_request_id="p1" if policy else None, actor="customer",
+        policy_request_id="p1" if policy else None, actor="customer", acting_customer_id=resolved,
     )  # fmt: skip
     return await s.call_tool(T, request)
 

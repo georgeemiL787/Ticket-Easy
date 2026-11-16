@@ -206,7 +206,19 @@ async def test_e_any_error_returns_the_rules_result(tenant: TenantConfig, error:
     result = await understand(llm, "Where is my order NS-20877?", tenant)
     rules = RuleBasedNLU().understand_sync("Where is my order NS-20877?", None, tenant)
     assert result.method == "rules_fallback" and len(llm.calls) == 1  # an outage is not retried here
-    assert result.model_copy(update={"method": "rules", "prompt_version": None}) == rules
+    assert result.fallback_exception == type(error).__name__
+    assert result.fallback_error_code == (getattr(error, "code", None) if isinstance(error, UpstreamError) else None)
+    assert (
+        result.model_copy(
+            update={
+                "method": "rules",
+                "prompt_version": None,
+                "fallback_exception": None,
+                "fallback_error_code": None,
+            }
+        )
+        == rules
+    )
 
 
 # ---- the rest of the merge ----

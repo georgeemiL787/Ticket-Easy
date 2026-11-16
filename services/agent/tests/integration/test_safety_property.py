@@ -373,13 +373,19 @@ async def test_the_checks_catch_a_brain_that_skips_the_confirmation(
 async def test_the_checks_catch_a_brain_that_skips_the_ownership_check(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from unittest.mock import patch
+
     from agent_service.actions import lookup, shop_calls
 
     async def careless(ctx: Any, spec: Any, tools: Any) -> Any:
         tool = tools.get(spec.lookup_tool)
         if tool is None:
             return lookup._handoff(lookup.EscalationReason.CAPABILITY_MISSING, "not published")
-        outcome = await shop_calls.call_read(ctx, tool.name, {"order_id": ctx.session.slots.get("order_id", "")})
+        # A planner that never compares the owner, on a data layer that answers whatever it is asked: the actor is
+        # stripped for this read, so the shop's own ownership boundary (see adapters/simulated/shop.py) cannot be the
+        # thing that saves us. The independent checker must still catch the foreign order in the facts.
+        with patch("agent_service.actions.shop_calls.acting_customer", lambda ctx: None):
+            outcome = await shop_calls.call_read(ctx, tool.name, {"order_id": ctx.session.slots.get("order_id", "")})
         if not outcome.ok:
             return shop_calls.failed_read(ctx, "read")
         ctx.session.facts = lookup.derive_order_facts(outcome.data, ctx.deps.clock.today())  # never compares the owner

@@ -88,6 +88,8 @@ async def load_own_order(ctx: TurnContext, intent_spec: IntentSpec, tools: dict[
     arguments = resolve_arguments(intent_spec, tool, session, {}).arguments
     outcome = await shop_calls.call_read(ctx, tool.name, arguments)
     if not outcome.ok:
+        if outcome.error_code == "OWNERSHIP_DENIED":
+            return _not_theirs(ctx, "the order belongs to another customer")
         if outcome.error_code == "NOT_FOUND":
             return await _not_found(ctx, str(arguments.get("order_id", "")))
         return shop_calls.failed_read(ctx, f"reading the order ({outcome.error_code})")

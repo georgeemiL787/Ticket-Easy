@@ -125,7 +125,7 @@ class KnowledgeAgent:
                 )
             except Exception:
                 pass
-        
+
         tried: list[str] = []
         steps: list[str] = []
 
@@ -148,7 +148,7 @@ class KnowledgeAgent:
             if again and again not in tried:
                 steps.append("wrote a different search")
                 passages = await look(again)
-        
+
         if not passages:
             result = NotFound("the policy search found nothing for: " + "; ".join(tried), tuple(tried))
             if span is not None:
@@ -165,11 +165,13 @@ class KnowledgeAgent:
             result = Found(passages, queries=found.queries, retried=retried, steps=steps, detail="model failed: quoted")
             if span is not None:
                 try:
-                    span.end(output={"found": True, "passages": len(passages), "worded": False, "reason": "model_failed"})
+                    span.end(
+                        output={"found": True, "passages": len(passages), "worded": False, "reason": "model_failed"}
+                    )
                 except Exception:
                     pass
             return result
-        
+
         if data.get("answerable") is False:
             missing = data.get("missing")
             result = NotFound(
@@ -184,7 +186,7 @@ class KnowledgeAgent:
                 except Exception:
                     pass
             return result
-        
+
         text, raw = data.get("answer"), data.get("citations")
         known = {p.citation for p in passages}
         cited = (
@@ -200,7 +202,7 @@ class KnowledgeAgent:
                 except Exception:
                     pass
             return result
-        
+
         text = text.strip()
         problems = check_grounded(text, [*(p.text for p in passages), message])
         if promises_handover(text):
@@ -214,7 +216,7 @@ class KnowledgeAgent:
                 except Exception:
                     pass
             return result
-        
+
         result = Found(passages, text, cited, found.queries, "worded by the model", retried, steps)
         if span is not None:
             try:

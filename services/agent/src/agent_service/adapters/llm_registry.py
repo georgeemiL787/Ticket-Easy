@@ -22,6 +22,12 @@ import httpx
 
 from agent_service.adapters.llm import OpenAICompatibleLLM
 from agent_service.adapters.llm_limits import LimiterRegistry
+from agent_service.adapters.provider_health import (
+    BreakerRegistry,
+    CallStats,
+    RetryPolicy,
+    SemaphoreRegistry,
+)
 from agent_service.adapters.usage_log import UsageLog, tagged
 from agent_service.config import ROLES, Settings
 from agent_service.contracts.errors import UpstreamError
@@ -177,6 +183,13 @@ class LLMRegistry:
         self._wrapper = wrapper
         self._transport = transport
         self._limiters = LimiterRegistry(settings.llm_max_wait_s)
+        self._retry = RetryPolicy(max_attempts=settings.llm_max_attempts, base_delay_s=settings.llm_retry_base_s)
+        self._breakers = BreakerRegistry(
+            failures_before_open=settings.llm_breaker_failures,
+            reset_s=settings.llm_breaker_reset_s,
+        )
+        self._semaphores = SemaphoreRegistry(settings.llm_max_concurrency)
+        self.provider_stats = CallStats()  # shared by every model client this registry builds
         self._usage = UsageLog(settings.usage_log, settings.usage_run_label) if settings.usage_log.strip() else None
         self._clients: dict[tuple[str, str, str | None, str | None], LLMClient] = {}
         self._roles: dict[str, LLMClient | None] = {}
@@ -207,6 +220,15 @@ class LLMRegistry:
     def any_model(self) -> bool:
         return any(client is not None for client in self._roles.values())
 
+    def reliability(self) -> dict[str, Any]:
+        """Counters for a report: attempts and failures by code, plus each breaker's state. No prompts, no keys."""
+        return {
+            "retry_max_attempts": self._retry.max_attempts,
+            "max_concurrency": self._semaphores.limit,
+            "provider_stats": self.provider_stats.as_dict(),
+            "breakers": self._breakers.snapshots(),
+        }
+
     # ---- building ----
 
     def _client(self, provider: Provider, effort: str | None) -> LLMClient:
@@ -221,6 +243,10 @@ class LLMRegistry:
                 reasoning_effort=effort,
                 limiter=self._limiters.get(provider.base_url, provider.model),
                 usage_log=self._usage,
+                retry=self._retry,
+                breaker=self._breakers.get(provider.base_url, provider.model),
+                concurrency=self._semaphores.get(provider.base_url),
+                stats=self.provider_stats,
             )
             self._clients[key] = self._wrapper(client) if self._wrapper is not None else client
         return self._clients[key]

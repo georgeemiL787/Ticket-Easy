@@ -52,7 +52,7 @@ from agent_service.domain.agent import (
 )
 from agent_service.domain.decision import Decision
 from agent_service.handoff.redaction import redact, redact_mapping
-from agent_service.observability import get_langfuse, get_logger, mask_pii
+from agent_service.observability import get_langfuse, get_logger
 from agent_service.replies.composer import PLACEHOLDERS, default_composer
 from agent_service.turn.context import COMPLETED, Step, TurnContext, locale_of
 from agent_service.understanding.choices import describe_orders, label_of
@@ -432,7 +432,7 @@ async def run_agent(ctx: TurnContext) -> Step:
             span = langfuse.span(name="agent_loop", metadata={"max_moves": ctx.deps.agent_max_moves})
         except Exception:
             pass
-    
+
     try:
         async with asyncio.timeout(ctx.deps.agent_turn_timeout_s):
             step = await _loop(ctx)
@@ -458,7 +458,7 @@ async def run_agent(ctx: TurnContext) -> Step:
                 )
             except Exception:
                 pass
-    
+
     pending = step.awaiting
     waits = pending in ("confirmation", "detail", "order_choice", "intent_choice") or (pending or "").startswith(
         "slot:"

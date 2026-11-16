@@ -15,6 +15,8 @@ from collections.abc import Mapping
 from dataclasses import replace
 from typing import Any, Protocol
 
+from langfuse import get_client, observe
+
 from agent_service.actions import approval, flow, lookup
 from agent_service.actions.tool_registry import CapabilityRegistry
 from agent_service.agent.reviewer import Reviewer
@@ -26,6 +28,7 @@ from agent_service.domain.tenant import TenantRegistry
 from agent_service.knowledge import answers as knowledge
 from agent_service.knowledge.agent import KnowledgeAgent
 from agent_service.knowledge.ai_steps import KnowledgeAssistant
+from agent_service.observability import get_langfuse, mask_pii
 from agent_service.ports import (
     CapabilityClient,
     CaseStore,
@@ -47,8 +50,6 @@ from agent_service.turn.context import MAX_QUEUED_RUNS, Deps, Handler, PlannedIn
 from agent_service.turn.pipeline import run_turn
 from agent_service.turn.stages import handoff_handler, smalltalk_handler
 from agent_service.understanding.rules import NLU, RuleBasedNLU
-from agent_service.observability import get_langfuse, mask_pii
-from langfuse import observe, get_client
 
 CLARIFY_TEXT = "Could you tell me a little more about what you need help with?"  # the English ask_rephrase text
 
@@ -149,7 +150,9 @@ class Orchestrator:
             changes["planner"] = planner
         self._deps = replace(self._deps, **changes)
 
-    @observe(name="agent_turn")
+    # The decorator must not capture the raw message: the customer's text goes to Langfuse only through the masked
+    # update below (a third-party tracing service never receives what the customer typed).
+    @observe(name="agent_turn", capture_input=False, capture_output=False)
     async def handle_turn(
         self, tenant_id: str, conversation_id: str, text: str, *, request_id: str | None = None, channel: str = "web"
     ) -> AgentReply:
@@ -158,86 +161,59 @@ class Orchestrator:
         If another writer saved the session first (a second process on the same database), the turn is redone once on
         the fresh session; a second conflict is raised to the caller. Nothing is stored for a failed attempt."""
         tenant = self._tenants.get(tenant_id)
-        
-        # Set trace attributes if Langfuse is enabled
+
+        # Set trace attributes if Langfuse is enabled. Only the SDK 5.x update_current_span arguments are used: the
+        # older tags/session_id/user_id arguments raise TypeError (silently swallowed) and the whole masked payload
+        # would never reach the trace. The session and the anonymised user stay in metadata.
         if get_langfuse():
             try:
                 import hashlib
+
                 client = get_client()
-                
-                # Anonymize user_id
                 user_id = hashlib.sha256(conversation_id.encode()).hexdigest()[:16]
-                
-                # Update current span/trace with metadata
-                try:
-                    client.update_current_span(
-                        name="agent_turn",
-                        input={"message": mask_pii(text)},
-                        metadata={
-                            "tenant_id": tenant_id,
-                            "channel": channel,
-                            "session_id": conversation_id,
-                            "user_id": user_id,
-                        },
-                        tags=["ticket-easy", tenant_id, channel],
-                        session_id=conversation_id,
-                        user_id=user_id,
-                    )
-                except Exception:
-                    # Try update_current_observation as fallback
-                    client.update_current_observation(
-                        name="agent_turn",
-                        input={"message": mask_pii(text)},
-                        metadata={
-                            "tenant_id": tenant_id,
-                            "channel": channel,
-                            "session_id": conversation_id,
-                            "user_id": user_id,
-                        },
-                    )
+                client.update_current_span(
+                    name="agent_turn",
+                    input={"message": mask_pii(text)},
+                    metadata={
+                        "tenant_id": tenant_id,
+                        "channel": channel,
+                        "session_id": conversation_id,
+                        "user_id": user_id,
+                    },
+                )
             except Exception:
                 pass  # Silent failure for tracing
-        
+
         try:
             result = await run_turn(self._deps, tenant, conversation_id, text, request_id=request_id, channel=channel)
         except SessionConflictError:
             result = await run_turn(self._deps, tenant, conversation_id, text, request_id=request_id, channel=channel)
-        
+
         # Update trace with output if Langfuse is enabled
         if get_langfuse():
             try:
                 client = get_client()
-                
+
                 # Update with output
-                try:
-                    client.update_current_span(
-                        output={"reply": mask_pii(result.text), "decision": result.decision.value if result.decision else None},
-                        metadata={
-                            "tenant_id": tenant_id,
-                            "channel": channel,
-                            "language": result.locale.value if result.locale else None,
-                            "handoff": result.decision.value == "handoff" if result.decision else False,
-                            "escalation_reason": result.escalation.value if result.escalation else None,
-                        },
-                    )
-                except Exception:
-                    # Try update_current_observation as fallback
-                    client.update_current_observation(
-                        output={"reply": mask_pii(result.text), "decision": result.decision.value if result.decision else None},
-                        metadata={
-                            "tenant_id": tenant_id,
-                            "channel": channel,
-                            "language": result.locale.value if result.locale else None,
-                            "handoff": result.decision.value == "handoff" if result.decision else False,
-                            "escalation_reason": result.escalation.value if result.escalation else None,
-                        },
-                    )
-                
+                client.update_current_span(
+                    output={
+                        "reply": mask_pii(result.text),
+                        "decision": result.decision.value if result.decision else None,
+                    },
+                    metadata={
+                        "tenant_id": tenant_id,
+                        "channel": channel,
+                        "language": result.locale.value if result.locale else None,
+                        "handoff": result.decision.value == "handoff" if result.decision else False,
+                        "escalation_reason": result.escalation.value if result.escalation else None,
+                    },
+                )
+
                 # Flush after each turn in dev
                 client.flush()
             except Exception:
                 pass  # Silent failure for tracing
-        
+
         return result
 
     async def push_to_customer(

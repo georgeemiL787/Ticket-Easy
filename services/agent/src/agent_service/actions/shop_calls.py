@@ -80,7 +80,7 @@ async def call_read(ctx: TurnContext, tool: str, arguments: dict[str, Any]) -> R
             )
         except Exception:
             pass
-    
+
     try:
         capabilities = ctx.deps.capabilities
         if capabilities is None:
@@ -91,7 +91,7 @@ async def call_read(ctx: TurnContext, tool: str, arguments: dict[str, Any]) -> R
                 except Exception:
                     pass
             return result
-        
+
         outcome = ReadOutcome(None, "NO_ATTEMPT")
         for attempt in range(ATTEMPTS):
             request = ToolCallRequest(
@@ -124,7 +124,7 @@ async def call_read(ctx: TurnContext, tool: str, arguments: dict[str, Any]) -> R
                 ctx.deps.registry.drop(ctx.tenant.tenant_id)  # the remembered tool list is out of date
             if not retryable:
                 break
-        
+
         if span is not None:
             try:
                 span.end(output={"success": False, "error": outcome.error_code, "attempts": ATTEMPTS})

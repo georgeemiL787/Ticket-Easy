@@ -9,4 +9,6 @@ htmlcov/
 .env
 *.sqlite3
 var/
-reports/
+/reports/
+.redteam_tmp/
+eval/redteam/.holdout_sealed/

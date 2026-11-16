@@ -30,7 +30,7 @@ from agent_service.domain.trace import DecisionTrace, PolicyRecord
 from agent_service.domain.understanding import Language
 from agent_service.handoff.redaction import redact
 from agent_service.knowledge.answers import quote_citations
-from agent_service.observability import get_langfuse, get_logger
+from agent_service.observability import get_langfuse, get_logger, mask_pii
 from agent_service.replies.summarizer import add_ai_summary
 from agent_service.turn.context import TurnContext
 from agent_service.turn.transcript import transcript_from_traces
@@ -373,11 +373,11 @@ async def open_case(
                     "reason": reason.value,
                     "has_approval": pending_approval is not None,
                 },
-                input={"detail": detail, "tried": list(tried)},
+                input={"detail": mask_pii(detail), "tried": [mask_pii(t) for t in tried]},
             )
         except Exception:
             pass
-    
+
     try:
         session = ctx.session
         waiting = (
@@ -415,7 +415,7 @@ async def open_case(
             "handoff_created", case_id=case.case_id, reason=reason.value, priority=case.package.priority,
             summary_source=case.package.summary_source,
         )  # fmt: skip
-        
+
         if span is not None:
             try:
                 span.end(
@@ -427,7 +427,7 @@ async def open_case(
                 )
             except Exception:
                 pass
-        
+
         return case.case_id
     except Exception as exc:
         if span is not None:

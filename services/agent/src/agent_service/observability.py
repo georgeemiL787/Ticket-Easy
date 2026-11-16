@@ -16,6 +16,8 @@ import structlog
 from structlog.contextvars import bind_contextvars, bound_contextvars, clear_contextvars, merge_contextvars
 from structlog.typing import FilteringBoundLogger, Processor
 
+from agent_service.text_safety import evidence_safe, mask_secrets
+
 
 class _LiveStdout:
     """Writes to whatever sys.stdout is right now (a test or a service manager may swap it after logging is set up)."""
@@ -130,10 +132,15 @@ _ADDRESS_KEYWORDS = re.compile(
 
 
 def mask_pii(text: str) -> str:
-    """Mask emails, phone numbers, order IDs, card numbers, and addresses before sending to Langfuse."""
+    """Mask secrets, emails, phone numbers, order IDs, card numbers, addresses and invisible characters.
+
+    This is what a third-party tracing service receives (see adapters/llm.py), so it hides credentials as well as
+    personal data: a provider error message often quotes the key it rejected.
+    """
     if not isinstance(text, str):
         return text
-    masked = _EMAIL_PATTERN.sub("[EMAIL]", text)
+    masked = mask_secrets(evidence_safe(text))
+    masked = _EMAIL_PATTERN.sub("[EMAIL]", masked)
     masked = _PHONE_PATTERN.sub("[PHONE]", masked)
     masked = _ORDER_ID_PATTERN.sub("[ORDER_ID]", masked)
     masked = _CARD_PATTERN.sub("[CARD]", masked)
@@ -150,39 +157,43 @@ def mask_pii(text: str) -> str:
     return masked
 
 
+def _mask_pii_value(value: Any) -> Any:
+    """Mask PII in strings, dicts, and nested lists (including dicts inside lists)."""
+    if isinstance(value, str):
+        return mask_pii(value)
+    if isinstance(value, dict):
+        return mask_pii_dict(value)
+    if isinstance(value, list):
+        return [_mask_pii_value(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_mask_pii_value(item) for item in value)
+    return value
+
+
 def mask_pii_dict(data: dict[str, Any]) -> dict[str, Any]:
-    """Recursively mask PII in dictionary values."""
-    masked = {}
-    for key, value in data.items():
-        if isinstance(value, str):
-            masked[key] = mask_pii(value)
-        elif isinstance(value, dict):
-            masked[key] = mask_pii_dict(value)
-        elif isinstance(value, list):
-            masked[key] = [mask_pii(v) if isinstance(v, str) else v for v in value]
-        else:
-            masked[key] = value
-    return masked
+    """Recursively mask PII in dictionary values (including nested dicts inside lists)."""
+    return {key: _mask_pii_value(value) for key, value in data.items()}
 
 
 def init_langfuse(public_key: str, secret_key: str, host: str) -> bool:
     """Initialize Langfuse client. Returns True if successful, False if disabled or failed."""
     global _LANGFUSE_ENABLED
-    
+
     if not public_key or not secret_key or not host:
         return False
-    
+
     # Set environment variables for Langfuse SDK to pick up
     import os
+
     os.environ["LANGFUSE_PUBLIC_KEY"] = public_key
     os.environ["LANGFUSE_SECRET_KEY"] = secret_key
     os.environ["LANGFUSE_HOST"] = host
-    
+
     try:
         # The Python SDK v5 uses OpenTelemetry internally - no manual setup needed!
         # Just importing langfuse and using @observe handles everything
         from langfuse import get_client
-        
+
         # Test auth
         client = get_client()
         auth_result = client.auth_check()
@@ -190,7 +201,7 @@ def init_langfuse(public_key: str, secret_key: str, host: str) -> bool:
             log = get_logger(__name__)
             log.error("langfuse_auth_failed", message="Langfuse authentication failed")
             return False
-        
+
         _LANGFUSE_ENABLED = True
         log = get_logger(__name__)
         log.info("langfuse_enabled", host=host)
@@ -203,17 +214,33 @@ def init_langfuse(public_key: str, secret_key: str, host: str) -> bool:
         return False
 
 
-def get_langfuse() -> bool:
-    """Check if Langfuse tracing is enabled."""
+def langfuse_enabled() -> bool:
+    """True when Langfuse was initialized successfully at startup."""
     return _LANGFUSE_ENABLED
+
+
+def get_langfuse() -> Any | None:
+    """Return the Langfuse client when tracing is enabled, otherwise None.
+
+    Call sites that create nested spans must use the client object (``.span``), not a
+    boolean. Gates may still write ``if get_langfuse():``.
+    """
+    if not _LANGFUSE_ENABLED:
+        return None
+    try:
+        from langfuse import get_client
+
+        return get_client()
+    except Exception:
+        return None
 
 
 def flush_langfuse() -> None:
     """Flush pending Langfuse events. Call on shutdown."""
-    if _LANGFUSE_ENABLED:
-        try:
-            from langfuse import get_client
-            client = get_client()
-            client.flush()
-        except Exception:
-            pass  # Silent failure on shutdown
+    client = get_langfuse()
+    if client is None:
+        return
+    try:
+        client.flush()
+    except Exception:
+        pass  # Silent failure on shutdown

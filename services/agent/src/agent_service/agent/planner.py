@@ -18,7 +18,7 @@ from pydantic import ValidationError
 from agent_service.domain.agent import AgentPlan, AgentStepRecord, AgentView, MoveProposal, PlanStep, parse_move
 from agent_service.observability import get_langfuse, get_logger, mask_pii
 from agent_service.ports import LLMClient
-from agent_service.understanding.ai_reader import PromptTemplate
+from agent_service.understanding.ai_reader import PromptTemplate, Structural, frame_safe
 
 log = get_logger(__name__)
 PROMPT = "planner_v1"
@@ -47,11 +47,13 @@ def parse_answer(data: dict[str, Any]) -> MoveProposal:
     return MoveProposal(plan=_plan_of(data.get("plan")), move=parse_move(data["move"]))
 
 
-def _move_line(number: int, record: AgentStepRecord) -> str:
-    shown = json.dumps(record.move, ensure_ascii=False)
+def _move_line(number: int, record: AgentStepRecord, tags: frozenset[str]) -> str:
+    # The move and its result are attacker-influenced (a model, an upstream error body): escape them against this
+    # prompt's own tags BEFORE placing the <tool_result> wrapper, which the renderer must leave alone.
+    shown = frame_safe(json.dumps(record.move, ensure_ascii=False), tags)
     refused = [c.reason for c in record.checks if not c.passed]
-    outcome = f"REFUSED by code: {'; '.join(refused)}" if refused else "worked"
-    result = record.result[:MAX_RESULT_SHOWN]
+    outcome = frame_safe(f"REFUSED by code: {'; '.join(refused)}" if refused else "worked", tags)
+    result = frame_safe(record.result[:MAX_RESULT_SHOWN], tags)
     return f"{number}. {shown} -> {outcome}\n<tool_result>{result}</tool_result>"
 
 
@@ -95,7 +97,9 @@ class LLMPlanner:
         ]
         actions = [{"intent": a.intent, "description": a.description} for a in view.actions]
         plan = json.dumps(view.plan.model_dump(), ensure_ascii=False) if view.plan else "(no plan yet)"
-        moves = "\n".join(_move_line(i, r) for i, r in enumerate(view.moves, start=1)) or "(none yet)"
+        moves = (
+            "\n".join(_move_line(i, r, self._prompt.tags) for i, r in enumerate(view.moves, start=1)) or "(none yet)"
+        )
         return self._prompt.render_user(
             locale=view.locale,
             message=view.message,
@@ -103,14 +107,14 @@ class LLMPlanner:
             reading=json.dumps(reading, ensure_ascii=False),
             verified=json.dumps(verified, ensure_ascii=False),
             plan=plan,
-            moves=moves,
+            moves=Structural(moves),
             tools=json.dumps({"read_and_write_tools": tools, "action_intents": actions}, ensure_ascii=False),
         )
 
     async def next_move(self, view: AgentView) -> MoveProposal:
         user = self.user_prompt(view)
         problem = ""
-        
+
         langfuse = get_langfuse()
         span = None
         if langfuse is not None:
@@ -122,11 +126,14 @@ class LLMPlanner:
                         "active_request": view.active_request,
                         "moves_so_far": len(view.moves),
                     },
-                    input={"message": mask_pii(view.message), "plan_status": view.plan.model_dump() if view.plan else None},
+                    input={
+                        "message": mask_pii(view.message),
+                        "plan_status": view.plan.model_dump() if view.plan else None,
+                    },
                 )
             except Exception:
                 pass
-        
+
         try:
             for _ in range(2):  # one repair attempt, then the loop falls back
                 ask = user if not problem else f"{user}\n\nYour last answer was not usable ({problem}). Answer again."
@@ -135,14 +142,16 @@ class LLMPlanner:
                     result = parse_answer(data)
                     if span is not None:
                         try:
-                            span.end(output={"move_kind": result.move.get("kind") if isinstance(result.move, dict) else type(result.move).__name__})
+                            move = result.move
+                            kind = move.get("kind") if isinstance(move, dict) else type(move).__name__
+                            span.end(output={"move_kind": kind})
                         except Exception:
                             pass
                     return result
                 except (UnusableAnswer, ValidationError, ValueError) as exc:
                     problem = str(exc).splitlines()[0][:200]
                     log.warning("planner_answer_unusable", problem=problem)
-            
+
             if span is not None:
                 try:
                     span.end(level="ERROR", status_message=f"unusable after repair: {problem}")

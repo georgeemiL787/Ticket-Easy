@@ -16,6 +16,7 @@ from typing import Any, NamedTuple
 from agent_service.contracts.tools import ToolSpec
 from agent_service.domain.session import SessionState
 from agent_service.domain.tenant import IntentSpec
+from agent_service.text_safety import evidence_safe
 
 QUESTION_PRIORITY = ("order_id", "phone", "item", "reason", "amount")
 DEFAULT_IDENTITY_SLOTS = ("order_id", "phone")
@@ -91,7 +92,10 @@ _NOT_A_VALUE = object()
 
 
 def _coerce(value: Any, schema: Mapping[str, Any]) -> Any:
-    """The value typed as the schema says, or _NOT_A_VALUE when it cannot be (a customer wrote "abc" for an amount)."""
+    """The value typed as the schema says, or _NOT_A_VALUE when it cannot be (a customer wrote "abc" for an amount).
+
+    A string value is made evidence_safe: invisible and control characters never reach a tool, an audit row or a
+    system of record. Numbers are unaffected (invisible digits are already folded by normalize())."""
     kinds = schema.get("type", "string")
     kind = next((k for k in (kinds if isinstance(kinds, list) else [kinds]) if k != "null"), "string")
     text = str(value).strip()
@@ -106,7 +110,7 @@ def _coerce(value: Any, schema: Mapping[str, Any]) -> Any:
             return {"true": True, "yes": True, "false": False, "no": False}.get(text.lower(), _NOT_A_VALUE)
     except ValueError:
         return _NOT_A_VALUE
-    return str(value)
+    return evidence_safe(str(value))
 
 
 def resolve_arguments(

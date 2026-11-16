@@ -1,4 +1,5 @@
 import os
+import time
 import uuid
 from pathlib import Path
 
@@ -26,6 +27,42 @@ def _owners(path):
     return Path(str(path) + ".owners")
 
 
+def _pid_alive(pid: int) -> bool:
+    """True unless the OS proves the process is gone. An unknown failure says True (never interrupt a live owner)."""
+    if pid <= 0:
+        return True
+    if os.name == "nt":
+        import ctypes
+
+        still_active = 259
+        handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return False
+        try:
+            code = ctypes.c_ulong()
+            ok = ctypes.windll.kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
+            return bool(ok) and code.value == still_active
+        finally:
+            ctypes.windll.kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except (PermissionError, OSError):
+        return True
+    return True
+
+
+def _read_pid(f) -> int | None:
+    # The lock covers byte 0 only; the PID lives from byte 8 so another process can read it while the lock is held.
+    try:
+        f.seek(8)
+        first = f.readline().decode("ascii", "ignore").strip()
+        return int(first) if first.isdigit() else None
+    except (OSError, ValueError):
+        return None
+
+
 def owner_alive(path, owner):
     """False only when the owner's lock file is gone or its lock can be taken (the owner has exited)."""
     if owner == OWNER:
@@ -40,7 +77,28 @@ def owner_alive(path, owner):
     try:
         _lock(f)
     except OSError:
+        # The byte lock is not available. That normally means a live owner. On Windows the OS can release the lock
+        # a few milliseconds after the process exits, so if the PID recorded in the file is provably gone we retry
+        # briefly and then treat the owner as dead. A live (or unreadable) PID keeps the fail-safe answer: alive.
+        pid = _read_pid(f)
         f.close()
+        if pid is not None and not _pid_alive(pid):
+            for _ in range(10):
+                time.sleep(0.02)
+                try:
+                    again = open(lock, "r+b")
+                except OSError:
+                    return False
+                try:
+                    _lock(again)
+                except OSError:
+                    again.close()
+                    continue
+                _lock(again, unlock=True)
+                again.close()
+                lock.unlink(missing_ok=True)
+                return False
+            return False  # the process is gone; leave the stale file for a later claim to remove
         return True
     _lock(f, unlock=True)
     f.close()
@@ -56,6 +114,13 @@ def claim(path):
     folder = _owners(path)
     folder.mkdir(exist_ok=True)
     f = open(folder / f"{OWNER}.lock", "a+b")
+    try:
+        f.seek(8)
+        f.truncate()
+        f.write(f"{os.getpid()}\n".encode("ascii"))
+        f.flush()
+    except OSError:
+        pass  # the lock is still the witness; the PID is only a fast-liveness hint
     _lock(f)
     _held[key] = f
     for other in folder.glob("*.lock"):

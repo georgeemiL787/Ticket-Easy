@@ -44,3 +44,5 @@ class NLUResult(FrozenModel):
     safety_flags: tuple[str, ...] = ()
     method: NluMethod = "rules"
     prompt_version: str | None = None  # which prompt file the AI model was given, when it was used
+    fallback_exception: str | None = None  # exception type when method is rules_fallback
+    fallback_error_code: str | None = None  # UpstreamError.code when available

@@ -6,11 +6,19 @@ Addresses cannot be told apart from other words with certainty, so they are foun
 (street, road, شارع, share3 ...) with the few words around it, a house number before a street word, or a building,
 apartment or floor number. Values stored under an address-like key (new_address, address) are always hidden, whatever
 they look like (see redact_value).
+
+SAFETY-CRITICAL (evidence): every stored copy also passes through evidence_safe(), which removes invisible format
+characters (bidi overrides and embeddings, zero-width spaces, BOMs, soft hyphens) and control characters. A customer
+message such as "refund \\u202e 0.01" must never reach an operator's screen or the audit trail with the override still
+in it: a reader would see different text from the one the system acted on. The reply the customer receives is NOT
+redacted, so their own text is never rewritten.
 """
 
 import re
 from collections.abc import Mapping
 from typing import Any
+
+from agent_service.text_safety import SECRET, evidence_safe
 
 _DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
 # starts only at the beginning of a run and keeps the local part short: a 100,000-letter message is read in one pass
@@ -41,7 +49,8 @@ _BY_KEY = {
 
 
 def redact(text: str) -> str:
-    """Replace phones, emails, cards, one-time codes and addresses with [phone], [email], [card], [otp], [address]."""
+    """Replace phones, emails, cards, one-time codes and addresses, and make the text safe to store and show."""
+    text = evidence_safe(text)
     ascii_text = text.translate(_DIGITS)
     spans: list[tuple[int, int, str]] = []
     covered = bytearray(len(ascii_text))  # 1 where an earlier pattern already hid the character
@@ -50,6 +59,7 @@ def redact(text: str) -> str:
         return not any(covered[start:end])
 
     patterns = (
+        ("[secret]", SECRET),
         ("[email]", _EMAIL),
         ("[phone]", _PHONE),
         ("[card]", _CARD),
@@ -73,16 +83,21 @@ def redact(text: str) -> str:
 
 
 def contains_sensitive(text: str) -> bool:
-    """Would redact() change this text? (Already hidden values like [phone] do not count.)"""
-    return redact(text) != text
+    """Would redact() hide a personal value (phone, email, card, otp, address) in this text?
+
+    A text that only needed evidence_safe() (invisible characters) is not "sensitive": that is not personal data.
+    """
+    clean = evidence_safe(text)
+    return redact(clean) != clean
 
 
 def sensitive_kinds(text: str) -> set[str]:
-    """Which kinds of personal value (phone, email, card, otp, address) are still in the text."""
-    ascii_text = text.translate(_DIGITS)
+    """Which kinds of personal value (secret, phone, email, card, otp, address) are still in the text."""
+    ascii_text = evidence_safe(text).translate(_DIGITS)
     found = {
         label.strip("[]")
         for label, pattern in (
+            ("[secret]", SECRET),
             ("[email]", _EMAIL),
             ("[phone]", _PHONE),
             ("[card]", _CARD),

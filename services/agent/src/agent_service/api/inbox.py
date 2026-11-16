@@ -23,6 +23,7 @@ from agent_service.container import Container
 from agent_service.domain.decision import EscalationReason
 from agent_service.domain.handoff import CaseStatus, HandoffCase, IllegalCaseTransitionError, NotManagerError, Priority
 from agent_service.ports import NotFoundError
+from agent_service.text_safety import plain_name
 from agent_service.turn.handler import Orchestrator
 
 DEFAULT_LIMIT, MAX_LIMIT = 50, 200
@@ -107,7 +108,7 @@ class AgentIn(BaseModel):
         if value is None:
             return None
         value = value.strip()
-        if not value or any(ord(ch) < 32 for ch in value):
+        if not value or not plain_name(value):
             raise ValueError("agent must be a plain name")
         return value
 
@@ -136,7 +137,7 @@ class AssignIn(AgentIn):
     @classmethod
     def _plain_name(cls, value: str) -> str:
         value = value.strip()
-        if not value or any(ord(ch) < 32 for ch in value):
+        if not value or not plain_name(value):
             raise ValueError("assignee must be a plain name")
         return value
 

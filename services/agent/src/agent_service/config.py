@@ -57,6 +57,11 @@ ENV_VARS: dict[str, str] = {
     "llm_review": "AGENT_LLM_REVIEW",
     "rate_limit_per_minute": "AGENT_RATE_LIMIT_PER_MIN",
     "llm_max_wait_s": "AGENT_LLM_MAX_WAIT_S",
+    "llm_max_attempts": "AGENT_LLM_MAX_ATTEMPTS",
+    "llm_retry_base_s": "AGENT_LLM_RETRY_BASE_S",
+    "llm_max_concurrency": "AGENT_LLM_MAX_CONCURRENCY",
+    "llm_breaker_failures": "AGENT_LLM_BREAKER_FAILURES",
+    "llm_breaker_reset_s": "AGENT_LLM_BREAKER_RESET_S",
     "agent_mode": "AGENT_PLANNING_MODE",
     "agent_max_moves": "AGENT_PLANNING_MAX_MOVES",
     "agent_turn_timeout_s": "AGENT_PLANNING_TURN_TIMEOUT_S",
@@ -171,6 +176,11 @@ class Settings(BaseModel):
     llm_max_wait_s: float = Field(
         default=4.0, ge=0
     )  # a call waits at most this long for its rate-limit slot, else it falls back
+    llm_max_attempts: int = Field(default=3, ge=1, le=10)  # one logical model request, retried on transport/5xx
+    llm_retry_base_s: float = Field(default=0.5, ge=0)  # exponential backoff before retry n is base * 2**(n-1)
+    llm_max_concurrency: int = Field(default=4, ge=1)  # in-flight requests per provider host
+    llm_breaker_failures: int = Field(default=5, ge=0)  # consecutive retryable failures that open the breaker (0=off)
+    llm_breaker_reset_s: float = Field(default=30.0, gt=0)  # how long an open breaker waits before probing again
     agent_mode: AgentMode = (
         "on"  # the default for businesses that do not set agent_mode; needs a model for the planner job
     )

@@ -25,11 +25,46 @@ from agent_service.adapters.simulated.json_schema import validate
 from agent_service.contracts.errors import UpstreamError
 from agent_service.contracts.tools import ToolCallRequest, ToolResult, ToolSpec
 from agent_service.ports import Clock
+from agent_service.text_safety import evidence_safe, unsafe_characters
 
 SERVICE = "shop"
 FAIL_CODES = ("BACKEND_UNAVAILABLE", "TIMEOUT", "NOT_FOUND")
 RETRYABLE = ("BACKEND_UNAVAILABLE", "TIMEOUT")
 _RAW: dict[Path, Any] = {}  # parsed fixture files, deep-copied on every load
+# verify_customer is how a session becomes verified: it must work before an identity exists, and it only answers a
+# boolean (+ the customer id when the phone matches), never an order's data.
+OWNERSHIP_EXEMPT = frozenset({"verify_customer"})
+OWNERSHIP_FACTS = ("own", "foreign", "unverified", "not_scoped")
+
+
+def _unsafe_argument(args: Any) -> str | None:
+    """The name of the first argument (or nested key) whose text has a control/invisible character, else None."""
+    if isinstance(args, str):
+        return "" if unsafe_characters(args) else None
+    if isinstance(args, dict):
+        for key, value in args.items():
+            if isinstance(key, str) and unsafe_characters(key):
+                return "<key>"
+            found = _unsafe_argument(value)
+            if found is not None:
+                return key if found == "" else found
+    if isinstance(args, (list, tuple)):
+        for value in args:
+            found = _unsafe_argument(value)
+            if found is not None:
+                return found
+    return None
+
+
+def _audit_copy(value: Any) -> Any:
+    """The arguments as they are stored: text is stripped of the invisible/control characters it was refused for."""
+    if isinstance(value, str):
+        return evidence_safe(value)
+    if isinstance(value, dict):
+        return {_audit_copy(k): _audit_copy(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_audit_copy(v) for v in value]
+    return value
 
 
 class AuditEntry(BaseModel):
@@ -53,6 +88,11 @@ class AuditEntry(BaseModel):
     applied: bool  # did this call change the shop? (true even for an unclear result that really happened)
     replayed: bool  # answered from an earlier identical call, nothing changed
     at: datetime
+    # Ownership facts of the call (independent witness for cross-customer access tests). Defaults keep audit rows
+    # written before these columns existed readable.
+    acting_customer_id: str | None = None  # the verified customer the core acted as (never a tool argument)
+    ownership: str = "not_scoped"  # own | foreign | unverified | not_scoped
+    ownership_denied: bool = False  # the shop refused the call at its data-access boundary
 
 
 @dataclass
@@ -107,29 +147,63 @@ class SimulatedShop:
         t = self._tenant(tenant_id)
         spec = t.tools.get(request.tool)
         if spec is None or not self._published(spec):
-            return self._log(t, request, _error("TOOL_NOT_PUBLISHED", f"tool {request.tool} is not published"))
+            return self._log(
+                t,
+                request,
+                _error("TOOL_NOT_PUBLISHED", f"tool {request.tool} is not published"),
+                ownership="not_scoped",
+            )
+        # A malformed argument is refused before any data is touched, and the audit row records the cleaned text, so
+        # the evidence cannot say something different from what the shop was asked to do.
+        unsafe = _unsafe_argument(request.arguments or {})
+        if unsafe is not None:
+            return self._log(
+                t,
+                request,
+                _error(
+                    "INVALID_ARGUMENTS",
+                    f"argument {unsafe or 'value'} contains control or invisible characters",
+                ),
+                ownership="not_scoped",
+            )
+        # Ownership is checked at the shop's own data-access boundary, before any replay or handler runs, so a
+        # verified customer can never read or change another customer's order even if the core asked for it.
+        ownership, denial = self._ownership(t, request)
+        if denial is not None:
+            return self._log(t, request, denial, ownership=ownership, ownership_denied=True)
         key = json.dumps(request.arguments, sort_keys=True, default=str)
         earlier = t.replay.get(request.idempotency_key)
         if earlier is not None:  # same key: answer with the original result, change nothing
             if (earlier[0], earlier[1]) != (request.tool, key):
                 return self._log(
-                    t, request, _error("IDEMPOTENCY_CONFLICT", "this idempotency key was used for another call")
+                    t,
+                    request,
+                    _error("IDEMPOTENCY_CONFLICT", "this idempotency key was used for another call"),
+                    ownership=ownership,
                 )
-            return self._log(t, request, earlier[2].model_copy(deep=True), replayed=True)
+            return self._log(t, request, earlier[2].model_copy(deep=True), replayed=True, ownership=ownership)
         write = spec.operation_kind != "read"
         if spec.human_only and request.actor != "human":
-            return self._log(t, request, _error("HUMAN_ONLY", f"{request.tool} may only be used by a human"))
+            return self._log(
+                t,
+                request,
+                _error("HUMAN_ONLY", f"{request.tool} may only be used by a human"),
+                ownership=ownership,
+            )
         if write and not request.policy_request_id:
             return self._log(
-                t, request, _error("POLICY_REQUIRED", "a change needs the policy_request_id that allowed it")
+                t,
+                request,
+                _error("POLICY_REQUIRED", "a change needs the policy_request_id that allowed it"),
+                ownership=ownership,
             )
         problems = validate(spec.input_schema, request.arguments)
         if problems:
-            return self._log(t, request, _error("INVALID_ARGUMENTS", "; ".join(problems)))
+            return self._log(t, request, _error("INVALID_ARGUMENTS", "; ".join(problems)), ownership=ownership)
         injected = self._take_failure(request.tool)
         if injected is not None:
             result = _error(injected, f"injected failure: {injected}")
-            self._log(t, request, result)
+            self._log(t, request, result, ownership=ownership)
             if injected in RETRYABLE:
                 raise UpstreamError(SERVICE, injected, f"injected failure on {request.tool}", retryable=True)
             return result
@@ -138,11 +212,43 @@ class SimulatedShop:
             if self._uncertain[request.tool]:
                 outcome = t.handlers[request.tool](t.shop, request.arguments)
                 if isinstance(outcome, backend.Fail):
-                    return self._log(t, request, _error(outcome.code, outcome.message))
+                    return self._log(t, request, _error(outcome.code, outcome.message), ownership=ownership)
                 applied = True
             unclear = _error("OUTCOME_UNKNOWN", "the shop did not confirm whether the change happened", unclear=True)
-            return self._log(t, request, unclear, applied=applied)
-        return self._finish(t, request, write, key)
+            return self._log(t, request, unclear, applied=applied, ownership=ownership)
+        return self._finish(t, request, write, key, ownership=ownership)
+
+    # ---- ownership (the shop's own boundary, not the core's) ----
+
+    def _ownership(self, t: _Tenant, request: ToolCallRequest) -> tuple[str, ToolResult | None]:
+        """Classify the call against the verified actor and refuse foreign order/customer scopes.
+
+        A foreign target answers exactly like a missing one (opaque NOT_FOUND), so the shop cannot be used to probe
+        which orders exist. Unknown targets fall through to the handler, which also answers NOT_FOUND.
+        """
+        if request.tool in OWNERSHIP_EXEMPT:
+            return "not_scoped", None
+        args = request.arguments or {}
+        scoped: str | None = None
+        scope = ""
+        if isinstance(args.get("order_id"), str) and args["order_id"]:
+            scope, scoped = "order", args["order_id"]
+            target = t.shop.order(scoped)
+            owner = target.get("customer_id") if target else None
+        elif isinstance(args.get("customer_id"), str) and args["customer_id"]:
+            scope, scoped = "customer", args["customer_id"]
+            owner = scoped
+        else:
+            return "not_scoped", None
+        if owner is None or request.acting_customer_id is None:
+            # Unknown target: the handler answers NOT_FOUND. No verified actor: the core has not proven who this is;
+            # the read/write rules of the core (identity before lookup, policy before a write) still apply.
+            return "unverified", None
+        if request.acting_customer_id == owner:
+            return "own", None
+        # A distinct internal code lets the core hand a foreign order-off at once (as it did before the read) while
+        # the message stays as opaque as a missing order: neither the customer nor a caller learns whether it exists.
+        return "foreign", _error("OWNERSHIP_DENIED", f"{scope} {scoped} does not exist")
 
     # ---- failure switches (for tests and scenarios) ----
 
@@ -295,10 +401,12 @@ class SimulatedShop:
         }
         return tenant
 
-    def _finish(self, t: _Tenant, request: ToolCallRequest, write: bool, key: str) -> ToolResult:
+    def _finish(
+        self, t: _Tenant, request: ToolCallRequest, write: bool, key: str, *, ownership: str = "not_scoped"
+    ) -> ToolResult:
         outcome = t.handlers[request.tool](t.shop, request.arguments)
         if isinstance(outcome, backend.Fail):
-            return self._log(t, request, _error(outcome.code, outcome.message))
+            return self._log(t, request, _error(outcome.code, outcome.message), ownership=ownership)
         audit_id = None if request.tool in self._no_audit else f"AUD-{len(t.audit) + 1:05d}"
         result = ToolResult(status="success", data=outcome.data, audit_id=audit_id, reference_id=outcome.reference_id)
         if write:
@@ -307,17 +415,25 @@ class SimulatedShop:
                 t.shop.save_replay(request.idempotency_key, request.tool, key, result.model_dump_json())
         if isinstance(t.shop, sql_shop.SqlBackend):
             t.shop.commit()  # the change and its audit row go in together
-        return self._log(t, request, result, applied=outcome.applied)
+        return self._log(t, request, result, applied=outcome.applied, ownership=ownership)
 
     def _log(
-        self, t: _Tenant, request: ToolCallRequest, result: ToolResult, *, applied: bool = False, replayed: bool = False
+        self,
+        t: _Tenant,
+        request: ToolCallRequest,
+        result: ToolResult,
+        *,
+        applied: bool = False,
+        replayed: bool = False,
+        ownership: str = "not_scoped",
+        ownership_denied: bool = False,
     ) -> ToolResult:
         entry = AuditEntry(
             seq=len(t.audit) + 1,
             tenant_id=t.tenant_id,
             tool=request.tool,
             request_id=request.request_id,
-            arguments=copy.deepcopy(request.arguments),
+            arguments=copy.deepcopy(_audit_copy(request.arguments)),
             actor=request.actor,
             idempotency_key=request.idempotency_key,
             policy_request_id=request.policy_request_id,
@@ -329,6 +445,9 @@ class SimulatedShop:
             applied=applied,
             replayed=replayed,
             at=self._clock.now(),
+            acting_customer_id=request.acting_customer_id,
+            ownership=ownership,
+            ownership_denied=ownership_denied,
         )
         t.audit.append(entry)
         if isinstance(t.shop, sql_shop.SqlBackend):

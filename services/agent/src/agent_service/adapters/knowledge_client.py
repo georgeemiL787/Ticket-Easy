@@ -197,7 +197,7 @@ class HttpPolicyGate:
                 )
             except Exception:
                 pass
-        
+
         try:
             decision = await self._client.call(
                 PolicyDecision, "POST", "/v1/policy/check-action", body=_check_action_body(request)
@@ -213,7 +213,7 @@ class HttpPolicyGate:
                         "user_message": None,
                     }
                 )
-            
+
             if span is not None:
                 try:
                     span.end(
@@ -225,7 +225,7 @@ class HttpPolicyGate:
                     )
                 except Exception:
                     pass
-            
+
             return decision
         except Exception as exc:
             if span is not None:

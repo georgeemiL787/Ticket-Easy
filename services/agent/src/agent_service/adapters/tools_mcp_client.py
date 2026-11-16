@@ -152,19 +152,19 @@ class McpStdioSession:
                 )
             except Exception:
                 pass
-        
+
         try:
             params: dict[str, Any] = {"name": name, "arguments": arguments}
             if meta:
                 params["_meta"] = meta
             result = await self.request("tools/call", params, timeout_s=timeout_s)
-            
+
             if span is not None:
                 try:
                     span.end(output=mask_pii_dict(result))
                 except Exception:
                     pass
-            
+
             return result
         except Exception as exc:
             if span is not None:

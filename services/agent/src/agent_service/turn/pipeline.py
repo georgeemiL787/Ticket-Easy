@@ -282,13 +282,21 @@ def understanding_fields(result: NLUResult | None) -> dict[str, Any]:
     """What the trace records about how the message was read (details redacted)."""
     if result is None:
         return {}
+    versions: dict[str, str] = {}
+    if result.prompt_version:
+        versions["prompt"] = result.prompt_version
+    if result.method == "rules_fallback":
+        if result.fallback_exception:
+            versions["nlu_fallback_exception"] = result.fallback_exception
+        if result.fallback_error_code:
+            versions["nlu_fallback_error_code"] = result.fallback_error_code
     return {
         "language": result.language,
         "intents": result.intents,
         "entities": {key: str(redact_value(key, value)) for key, value in result.entities.items()},
         "nlu_method": result.method,
         "frustration": result.frustration,
-        "versions": {"prompt": result.prompt_version} if result.prompt_version else {},
+        "versions": versions,
     }
 
 

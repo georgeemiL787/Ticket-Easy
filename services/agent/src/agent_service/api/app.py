@@ -30,7 +30,14 @@ from agent_service.api.ratelimit import RateLimiter
 from agent_service.config import PROJECT_ROOT, Settings, unknown_setting_warnings
 from agent_service.container import Container, build_container
 from agent_service.monitoring.alerts import alert_loop
-from agent_service.observability import bind_context, clear_context, configure_logging, flush_langfuse, get_logger, init_langfuse
+from agent_service.observability import (
+    bind_context,
+    clear_context,
+    configure_logging,
+    flush_langfuse,
+    get_logger,
+    init_langfuse,
+)
 from agent_service.retention import retention_loop
 
 REQUEST_ID_HEADER = "X-Request-ID"

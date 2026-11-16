@@ -169,6 +169,9 @@ async def look_up(ctx: TurnContext, move: LookUp) -> ReadResult:
     outcome = await shop_calls.call_read(ctx, tool.name, dict(move.arguments))
     asked = move.arguments.get("order_id")
     if not outcome.ok:
+        if outcome.error_code == "OWNERSHIP_DENIED" and asked is not None:
+            step = lookup._not_theirs(ctx, "the order belongs to another customer")
+            return ReadResult("that order is not the customer's", step, checks)
         if outcome.error_code == "NOT_FOUND" and asked is not None:
             step = await lookup._not_found(ctx, str(asked))
             return ReadResult("the shop does not know that order number", step, checks)

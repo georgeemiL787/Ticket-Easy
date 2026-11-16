@@ -12,12 +12,14 @@ import itertools
 import json
 import re
 import time
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import httpx
-from langfuse import observe, get_client
+from langfuse import get_client, observe
 
 from agent_service.adapters.llm_limits import RateLimiter, Reservation
+from agent_service.adapters.provider_health import CallStats, CircuitBreaker, RetryPolicy, with_retries
 from agent_service.adapters.usage_log import UsageLog, provider_host
 from agent_service.contracts.errors import InvalidLLMOutput, UpstreamError
 from agent_service.observability import get_langfuse, get_logger, mask_pii
@@ -27,6 +29,10 @@ log = get_logger(__name__)
 _FENCE = re.compile(r"^```(?:json)?\s*(.*?)\s*```$", re.DOTALL | re.IGNORECASE)
 _ERROR_PREVIEW = 200
 _MODEL_GONE = re.compile(r"model.{0,60}(not found|does not exist|decommission|deprecated|no longer)|decommission", re.I)
+# A key can be refused by the provider itself: the organization is restricted (Groq answers 400 with this code) or the
+# key is revoked (401). Another key in the same rotation list may still be usable, so the client moves on instead of
+# abandoning the whole run on the first key.
+_KEY_REJECTED = re.compile(r'"(?:organization_restricted|invalid_api_key|account_deactivated)"')
 CHARS_PER_TOKEN = 3  # a cautious guess before the server tells the real count
 ANSWER_TOKENS = 400  # room kept in the budget for the answer
 RATE_LIMIT_ROUNDS = 3
@@ -39,6 +45,20 @@ def _wait_seconds(response: httpx.Response | None, round_: int) -> float:
     except ValueError:
         asked = 0.0
     return min(RATE_LIMIT_WAIT_S, max(asked, 1.0 + round_))
+
+
+def _usage_details(usage: dict[str, Any]) -> dict[str, int]:
+    """The provider's token counts in the shape the tracing SDK accepts (``usage_details``, integers only).
+
+    The SDK rejects a dict with a ``None`` member, so a provider that omits one count must not take the whole
+    observation update (and with it the masked input/output) down with it.
+    """
+    counts = {
+        "input": usage.get("prompt_tokens"),
+        "output": usage.get("completion_tokens"),
+        "total": usage.get("total_tokens"),
+    }
+    return {name: count for name, count in counts.items() if isinstance(count, int)}
 
 
 def parse_json_object(text: str) -> dict[str, Any]:
@@ -67,12 +87,18 @@ class OpenAICompatibleLLM:
         reasoning_effort: str | None = None,
         limiter: RateLimiter | None = None,
         usage_log: UsageLog | None = None,
+        retry: RetryPolicy | None = None,
+        breaker: CircuitBreaker | None = None,
+        concurrency: asyncio.Semaphore | None = None,
+        stats: CallStats | None = None,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         self._url = base_url.rstrip("/") + "/chat/completions"
         self._model = model
         keys = [k.strip() for k in (api_key or "").split(",") if k.strip()]  # several keys allowed
         self._headers = {"Authorization": f"Bearer {keys[0]}"} if keys else {}  # the first key's header
         self._keys = itertools.cycle(enumerate(keys or [""]))  # (position in the list, key)
+        self._rejected_keys: set[str] = set()  # providers that refused a key outright; never retried every call
         self._usage = usage_log  # one line per request when set (no text, no key)
         self._host = provider_host(base_url)
         self._key_count = max(1, len(keys))
@@ -81,9 +107,16 @@ class OpenAICompatibleLLM:
         self._json_mode = True  # switched off for good when the server rejects response_format
         self._reasoning_effort = reasoning_effort  # sent only when set; dropped for good if the server rejects it
         self._limiter = limiter  # the (server, model) budget shared with every job on this model, or None
+        self._retry = retry  # bounded retries for transport/5xx failures (None: one attempt, as before)
+        self._breaker = breaker  # stops asking a provider that keeps failing, then probes it again
+        self._concurrency = concurrency  # shared cap on in-flight requests to the provider host
+        self._stats = stats  # counters for reports (attempts, failures by code), never prompts or keys
+        self._sleep = sleep
         self.model = model
 
-    @observe(as_type="generation")
+    # capture_input/output are OFF: the decorator would otherwise serialise the raw prompt (which holds what
+    # the customer typed) before the masked update below runs. The masked values are set explicitly.
+    @observe(as_type="generation", capture_input=False, capture_output=False)
     async def complete_json(
         self, *, system: str, user: str, schema_hint: dict[str, Any], temperature: float = 0.0
     ) -> dict[str, Any]:
@@ -97,35 +130,34 @@ class OpenAICompatibleLLM:
             ],
         }
         tokens = (len(system) + len(user) + len(hint)) // CHARS_PER_TOKEN + ANSWER_TOKENS
-        
+
         try:
-            response = await self._post(self._body(payload), tokens)
+            response = await self._post_reliable(self._body(payload), tokens)
             if response.status_code == 400 and self._json_mode and "response_format" in response.text:
                 self._json_mode = False  # this server has no JSON mode: ask in words only
-                response = await self._post(self._body(payload), tokens)
+                response = await self._post_reliable(self._body(payload), tokens)
             if response.status_code == 400 and self._reasoning_effort and "reasoning_effort" in response.text:
                 self._reasoning_effort = None  # this model has no such setting: stop sending it
-                response = await self._post(self._body(payload), tokens)
+                response = await self._post_reliable(self._body(payload), tokens)
             result = parse_json_object(self._content(response))
-            
-            # Update observation with token usage if Langfuse is enabled
+
+            # Update observation with masked I/O + token usage if Langfuse is enabled
             if get_langfuse():
                 try:
                     client = get_client()
                     usage_data = response.json().get("usage", {}) if response.status_code == 200 else {}
-                    if usage_data:
-                        client.update_current_generation(
-                            usage={
-                                "input": usage_data.get("prompt_tokens"),
-                                "output": usage_data.get("completion_tokens"),
-                                "total": usage_data.get("total_tokens"),
-                            },
-                            model=self._model,
-                            metadata={"provider": self._host, "temperature": temperature},
-                        )
+                    update: dict[str, Any] = {
+                        "input": {"system": mask_pii(system), "user": mask_pii(user)},
+                        "output": mask_pii(str(result)),
+                        "model": self._model,
+                        "metadata": {"provider": self._host, "temperature": temperature},
+                    }
+                    if details := _usage_details(usage_data):
+                        update["usage_details"] = details
+                    client.update_current_generation(**update)
                 except Exception:
                     pass  # Silent failure for tracing
-            
+
             return result
         except Exception as exc:
             if get_langfuse():
@@ -133,13 +165,15 @@ class OpenAICompatibleLLM:
                     client = get_client()
                     client.update_current_generation(
                         level="ERROR",
-                        status_message=str(exc),
+                        status_message=mask_pii(str(exc)),
                     )
                 except Exception:
                     pass
             raise
 
-    @observe(as_type="generation")
+    # capture_input/output are OFF: the decorator would otherwise serialise the raw prompt (which holds what
+    # the customer typed) before the masked update below runs. The masked values are set explicitly.
+    @observe(as_type="generation", capture_input=False, capture_output=False)
     async def complete_text(self, *, system: str, user: str, temperature: float = 0.0) -> str:
         """The answer as plain text, with no JSON format asked for (for a small model that cannot keep one)."""
         payload: dict[str, Any] = {
@@ -151,32 +185,31 @@ class OpenAICompatibleLLM:
         body = dict(payload)
         if self._reasoning_effort:
             body["reasoning_effort"] = self._reasoning_effort
-        
+
         try:
-            response = await self._post(body, tokens)
+            response = await self._post_reliable(body, tokens)
             if response.status_code == 400 and self._reasoning_effort and "reasoning_effort" in response.text:
                 self._reasoning_effort = None
-                response = await self._post(payload, tokens)
+                response = await self._post_reliable(payload, tokens)
             result = self._content(response)
-            
-            # Update observation with token usage if Langfuse is enabled
+
+            # Update observation with masked I/O + token usage if Langfuse is enabled
             if get_langfuse():
                 try:
                     client = get_client()
                     usage_data = response.json().get("usage", {}) if response.status_code == 200 else {}
-                    if usage_data:
-                        client.update_current_generation(
-                            usage={
-                                "input": usage_data.get("prompt_tokens"),
-                                "output": usage_data.get("completion_tokens"),
-                                "total": usage_data.get("total_tokens"),
-                            },
-                            model=self._model,
-                            metadata={"provider": self._host, "temperature": temperature},
-                        )
+                    update: dict[str, Any] = {
+                        "input": {"system": mask_pii(system), "user": mask_pii(user)},
+                        "output": mask_pii(result),
+                        "model": self._model,
+                        "metadata": {"provider": self._host, "temperature": temperature},
+                    }
+                    if details := _usage_details(usage_data):
+                        update["usage_details"] = details
+                    client.update_current_generation(**update)
                 except Exception:
                     pass  # Silent failure for tracing
-            
+
             return result
         except Exception as exc:
             if get_langfuse():
@@ -184,7 +217,7 @@ class OpenAICompatibleLLM:
                     client = get_client()
                     client.update_current_generation(
                         level="ERROR",
-                        status_message=str(exc),
+                        status_message=mask_pii(str(exc)),
                     )
                 except Exception:
                     pass
@@ -197,6 +230,22 @@ class OpenAICompatibleLLM:
         if self._reasoning_effort:
             body["reasoning_effort"] = self._reasoning_effort
         return body
+
+    async def _post_reliable(self, payload: dict[str, Any], tokens: int = 0) -> httpx.Response:
+        """One logical request: bounded retries, the shared concurrency slot and the provider circuit breaker."""
+        if self._retry is None:
+            if self._concurrency is None:
+                return await self._post(payload, tokens)
+            async with self._concurrency:
+                return await self._post(payload, tokens)
+
+        async def attempt() -> httpx.Response:
+            if self._concurrency is None:
+                return await self._post(payload, tokens)
+            async with self._concurrency:
+                return await self._post(payload, tokens)
+
+        return await with_retries(attempt, self._retry, breaker=self._breaker, sleep=self._sleep, stats=self._stats)
 
     async def _post(self, payload: dict[str, Any], tokens: int = 0) -> httpx.Response:
         try:
@@ -225,12 +274,24 @@ class OpenAICompatibleLLM:
         """One request; on HTTP 429 the next key is tried at once, and after a full round the call waits (Retry-After,
         at most RATE_LIMIT_WAIT_S) and goes round again, RATE_LIMIT_ROUNDS times in all. Every request first takes a
         slot from the model's per-minute budget (RateBudgetExceeded when none frees up soon), and gives the real token
-        count back when the server states it."""
+        count back when the server states it.
+
+        A key the provider refuses (a restricted organization, a revoked key) is skipped for the next key in the same
+        round: one bad key in a rotation list must not decide the run. A refused key is remembered for the life of
+        this client, so later calls do not spend a request proving it again; when every key has been refused the
+        memory is cleared and the whole list is tried once more (a restriction can be lifted). Only when every key is
+        refused is the answer returned, and the caller turns it into a permanent UNAUTHORIZED/BAD_REQUEST.
+        """
         response: httpx.Response | None = None
         async with httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as client:
             for round_ in range(RATE_LIMIT_ROUNDS):
+                if self._key_count > 1 and len(self._rejected_keys) >= self._key_count:
+                    self._rejected_keys.clear()  # nothing left to try: give every key one more chance
+                refused: httpx.Response | None = None
                 for _ in range(self._key_count):
                     position, key = next(self._keys)
+                    if key and self._key_count > 1 and key in self._rejected_keys:
+                        continue  # the provider already refused this credential in this process
                     headers = {"Authorization": f"Bearer {key}"} if key else {}
                     slot = await self._limiter.acquire(tokens) if self._limiter is not None else None
                     started = time.perf_counter()
@@ -243,12 +304,30 @@ class OpenAICompatibleLLM:
                         raise
                     self._settle(slot, response)
                     self._note(response, started, position if key else None)
-                    if response.status_code != 429:
-                        return response
+                    if response.status_code == 429:
+                        continue
+                    if self._key_rejected(response) and key and self._key_count > 1:
+                        self._rejected_keys.add(key)
+                        refused = response
+                        if len(self._rejected_keys) >= self._key_count:
+                            return response  # every key was refused: waiting cannot help
+                        continue
+                    return response
+                if refused is not None and len(self._rejected_keys) >= self._key_count:
+                    return refused
                 if round_ + 1 < RATE_LIMIT_ROUNDS:
                     await asyncio.sleep(_wait_seconds(response, round_))
         assert response is not None
         return response
+
+    @staticmethod
+    def _key_rejected(response: httpx.Response) -> bool:
+        """Did the provider refuse this credential (as opposed to the request itself)?"""
+        if response.status_code in (401, 403):
+            return True
+        if response.status_code != 400:
+            return False
+        return bool(_KEY_REJECTED.search(response.text[:2000]))
 
     def _note(
         self, response: httpx.Response | None, started: float, key_index: int | None, error: BaseException | None = None

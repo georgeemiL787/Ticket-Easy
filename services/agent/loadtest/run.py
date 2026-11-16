@@ -27,6 +27,24 @@ from loadtest import demo
 from loadtest.checker import chaos_effects, check, decisions, percentile, stage_percentiles
 
 TENANT = demo.TENANT
+HEAL_GRACE_S = 30.0  # how long the runner may wait for a chaos plug to heal itself before calling it a failure
+
+
+async def wait_until_healed(http: httpx.AsyncClient, deadline_s: float) -> bool:
+    """Poll the state until no plug is failing any more (bounded).
+
+    The heal timer starts when the chaos POST is handled, and a busy loop delays both the post and the timer, so a
+    guessed fixed wait ("the plan ends now plus 0.2 s") raced the healing and flaked a fully loaded suite run
+    (V-13). Waiting for the actual state is deterministic; the deadline keeps a stuck plug a real failure.
+    """
+    end = time.perf_counter() + deadline_s
+    while True:
+        state = (await http.get("/v1/_test/state")).json()
+        if not state["failing"]:
+            return True
+        if time.perf_counter() >= end:
+            return False
+        await asyncio.sleep(0.05)
 
 
 async def play(http: httpx.AsyncClient, conversation_id: str, messages: tuple[str, ...], timings: list[float]) -> int:
@@ -100,6 +118,12 @@ def parse_chaos(items: list[str]) -> list[tuple[str, float, float]]:
 
 
 async def run(args: argparse.Namespace, http: httpx.AsyncClient) -> int:
+    warmup = await http.post(
+        "/v1/conversations/load-warmup/messages", json={"tenant_id": TENANT, "text": "What is your return policy?"}
+    )
+    if warmup.status_code != 200:  # the first turn pays for the process's one-off initialisation
+        print(f"warmup: the app did not answer ({warmup.status_code} {warmup.text[:80]})")
+        return 1
     timings: list[float] = []
     started = time.perf_counter()
     plan = parse_chaos(args.chaos)
@@ -111,10 +135,9 @@ async def run(args: argparse.Namespace, http: httpx.AsyncClient) -> int:
     if chaos is not None:
         await chaos
     if plan:  # let the last failure heal by itself: that is what is being tested
-        waited = max(0.0, max(s + st for _, s, st in plan) - elapsed) + 0.2
-        await asyncio.sleep(waited)
-        state = (await http.get("/v1/_test/state")).json()
-        if state["failing"]:
+        plan_end = max(0.0, max(s + st for _, s, st in plan) - elapsed)
+        if not await wait_until_healed(http, plan_end + HEAL_GRACE_S):
+            state = (await http.get("/v1/_test/state")).json()
             print("still failing after the plan:", state["failing"])
             return 1
     report = (await http.get("/v1/_test/report", params={"tenant_id": TENANT})).json()

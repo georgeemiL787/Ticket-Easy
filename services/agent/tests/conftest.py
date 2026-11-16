@@ -98,6 +98,7 @@ def call(shop: SimulatedShop) -> Callable[..., Awaitable[ToolResult]]:
             approval_id=approval,
             actor=actor,
             acting_customer_id=resolved,
+            acting_tenant_id="shop_001",
         )
         return await shop.call_tool("shop_001", request)
 

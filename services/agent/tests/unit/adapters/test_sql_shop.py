@@ -49,6 +49,7 @@ async def call(
     request = ToolCallRequest(
         request_id="r", tool=tool, arguments=args, idempotency_key=key or f"{tool}-{sorted(args.items())}",
         policy_request_id="p1" if policy else None, actor="customer", acting_customer_id=resolved,
+        acting_tenant_id=T,
     )  # fmt: skip
     return await s.call_tool(T, request)
 
@@ -105,7 +106,7 @@ async def test_return_and_refund_status_is_read_from_the_returns_table() -> None
         "customer_id": "C-1001",
         "returns": [],
     }
-    assert (await call(shop(), "get_return_status", {"order_id": "ORD-1"})).error_code == "NOT_FOUND"
+    assert (await call(shop(), "get_return_status", {"order_id": "ORD-1"}, acting="C-1001")).error_code == "NOT_FOUND"
 
 
 # ---- the writes ----
@@ -152,13 +153,15 @@ async def test_the_same_idempotency_key_replays_the_answer_and_changes_nothing()
 async def test_a_ticket_can_be_opened_with_or_without_an_order() -> None:
     s = shop()
     assert (
-        await call(s, "create_ticket", {"subject": "hi", "description": "d"}, policy=True)
+        await call(s, "create_ticket", {"subject": "hi", "description": "d"}, policy=True, acting="C-1001")
     ).reference_id == "TKT-7001"
     with_order = await call(
         s, "create_ticket", {"subject": "late", "description": "d", "order_id": "ORD-30001"}, policy=True
     )
     assert with_order.reference_id == "TKT-7002"
-    bad = await call(s, "create_ticket", {"subject": "x", "description": "d", "order_id": "ORD-1"}, policy=True)
+    bad = await call(
+        s, "create_ticket", {"subject": "x", "description": "d", "order_id": "ORD-1"}, policy=True, acting="C-1001"
+    )
     assert bad.error_code == "NOT_FOUND"
 
 
@@ -176,7 +179,7 @@ async def test_a_change_the_audit_log_and_the_idempotency_memory_survive_a_resta
     assert (await call(second, "get_order", {"order_id": "ORD-30001"})).data["order_status"] == "return_in_progress"
     replay = await call(second, "create_return", args, key="k1", policy=True)  # the same key: the original answer
     assert replay.reference_id == made.reference_id and second.change_count(T) == 1
-    later = await call(second, "create_ticket", {"subject": "s", "description": "d"}, policy=True)
+    later = await call(second, "create_ticket", {"subject": "s", "description": "d"}, policy=True, acting="C-1001")
     assert later.reference_id == "TKT-7001"  # the counters continue where they were
 
 

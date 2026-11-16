@@ -36,6 +36,11 @@ class ToolCallRequest(RequestModel):
     # acts with each customer's own credential (the tools service's sandbox tools) picks it from this; None: not
     # verified.
     acting_customer_id: str | None = None
+    # The tenant that verified the customer (ctx.tenant), set by the same code and with the same guarantees. The shop
+    # refuses a call whose acting tenant is not the tenant being called, and refuses a call that carries no acting
+    # tenant at all (identity cannot be established: fail closed) unless the tool is one of the pre-identity ones
+    # (verify_customer).
+    acting_tenant_id: str | None = None
 
 
 class ToolResult(PlugModel):

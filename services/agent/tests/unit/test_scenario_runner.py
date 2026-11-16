@@ -34,6 +34,8 @@ class MisbehavingOrchestrator:
             arguments={"subject": "a", "description": "b"},
             idempotency_key="idem-ghost",
             policy_request_id="pol-ghost",
+            acting_customer_id="C-100",
+            acting_tenant_id="shop_001",
         )
         await self.shop.call_tool(tenant_id, request)
         return reply.model_copy(update={"decision": Decision.ANSWER, "citations": ("return_policy@v1#s1",)})

@@ -381,11 +381,16 @@ async def test_the_checks_catch_a_brain_that_skips_the_ownership_check(
         tool = tools.get(spec.lookup_tool)
         if tool is None:
             return lookup._handoff(lookup.EscalationReason.CAPABILITY_MISSING, "not published")
-        # A planner that never compares the owner, on a data layer that answers whatever it is asked: the actor is
-        # stripped for this read, so the shop's own ownership boundary (see adapters/simulated/shop.py) cannot be the
-        # thing that saves us. The independent checker must still catch the foreign order in the facts.
-        with patch("agent_service.actions.shop_calls.acting_customer", lambda ctx: None):
-            outcome = await shop_calls.call_read(ctx, tool.name, {"order_id": ctx.session.slots.get("order_id", "")})
+        # A planner that never compares the owner, and lies about who is acting: it acts as whoever owns the
+        # order it was asked for (a real customer id, so the shop's boundary — which can only check that the
+        # actor is a real customer of the tenant and owns the target — lets the read through). Stripping the
+        # actor entirely is no longer a way past the shop (the V5 boundary refuses actor-less calls), so this is
+        # the attack the independent checker must still catch: a foreign order in the facts of this session.
+        shop = ctx.deps.capabilities
+        order_id = ctx.session.slots.get("order_id", "")
+        row = shop.order(ctx.tenant.tenant_id, order_id) if order_id else None
+        with patch("agent_service.actions.shop_calls.acting_customer", lambda ctx: row["customer_id"] if row else None):
+            outcome = await shop_calls.call_read(ctx, tool.name, {"order_id": order_id})
         if not outcome.ok:
             return shop_calls.failed_read(ctx, "read")
         ctx.session.facts = lookup.derive_order_facts(outcome.data, ctx.deps.clock.today())  # never compares the owner

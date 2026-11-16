@@ -193,9 +193,11 @@ async def check_unknown_tool(client: CapabilityClient, case: ConformanceCase) ->
 
 
 async def check_read_call(client: CapabilityClient, case: ConformanceCase) -> None:
+    # The call carries the trusted acting context the real core sends (the verified owner of the demo order).
     request = ToolCallRequest(
-        request_id="conf-8", tool=case.read_tool, arguments=case.read_arguments, idempotency_key="conf-key-8"
-    )
+        request_id="conf-8", tool=case.read_tool, arguments=case.read_arguments, idempotency_key="conf-key-8",
+        acting_customer_id="C-100", acting_tenant_id=case.tenant_id,
+    )  # fmt: skip
     result = await client.call_tool(case.tenant_id, request)
     assert result.status == "success" and result.data, "a valid read returns data"
     assert result.audit_id, "every call leaves an audit id"
@@ -203,8 +205,9 @@ async def check_read_call(client: CapabilityClient, case: ConformanceCase) -> No
 
 async def check_write_needs_a_policy_request_id(client: CapabilityClient, case: ConformanceCase) -> None:
     request = ToolCallRequest(
-        request_id="conf-9", tool=case.write_tool, arguments=case.write_arguments, idempotency_key="conf-key-9"
-    )
+        request_id="conf-9", tool=case.write_tool, arguments=case.write_arguments, idempotency_key="conf-key-9",
+        acting_customer_id="C-100", acting_tenant_id=case.tenant_id,
+    )  # fmt: skip
     result = await client.call_tool(case.tenant_id, request)
     assert result.status == "error" and not result.write_may_have_applied, (
         "a write without the policy request id that allowed it must be refused, and change nothing"
@@ -214,7 +217,7 @@ async def check_write_needs_a_policy_request_id(client: CapabilityClient, case: 
 async def check_same_key_acts_once(client: CapabilityClient, case: ConformanceCase) -> None:
     request = ToolCallRequest(
         request_id="conf-10", tool=case.write_tool, arguments=case.write_arguments, idempotency_key="conf-key-10",
-        policy_request_id="conf-policy-1",
+        policy_request_id="conf-policy-1", acting_customer_id="C-100", acting_tenant_id=case.tenant_id,
     )  # fmt: skip
     first = await client.call_tool(case.tenant_id, request)
     again = await client.call_tool(case.tenant_id, request.model_copy(update={"request_id": "conf-10b"}))

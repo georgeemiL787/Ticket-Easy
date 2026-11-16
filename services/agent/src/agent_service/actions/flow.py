@@ -583,6 +583,7 @@ class ActionCoordinator:
                 approval_id=approval_id,
                 actor=actor,
                 acting_customer_id=acting_customer(ctx),
+                acting_tenant_id=ctx.tenant.tenant_id,
             )
             started = time.perf_counter()
             try:

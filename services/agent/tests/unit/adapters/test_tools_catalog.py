@@ -131,7 +131,7 @@ async def made(fake: Fake) -> Any:
 def request(tool: str, arguments: dict[str, Any] | None = None, customer: str | None = "C-100") -> ToolCallRequest:
     return ToolCallRequest(
         request_id="r1", tool=tool, arguments=arguments or {"order_id": "NS-20877"}, idempotency_key="k1",
-        policy_request_id="pol-1", acting_customer_id=customer,
+        policy_request_id="pol-1", acting_customer_id=customer, acting_tenant_id="shop_001",
     )  # fmt: skip
 
 

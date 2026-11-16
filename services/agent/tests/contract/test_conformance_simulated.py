@@ -141,8 +141,9 @@ async def test_capability_client_conformance(shop: SimulatedShop, check) -> None
 
 async def test_shop_failures_are_upstream_errors(shop: SimulatedShop) -> None:
     request = conf.ToolCallRequest(
-        request_id="r", tool=CASE.read_tool, arguments=CASE.read_arguments, idempotency_key="k"
-    )
+        request_id="r", tool=CASE.read_tool, arguments=CASE.read_arguments, idempotency_key="k",
+        acting_customer_id="C-100", acting_tenant_id=CASE.tenant_id,
+    )  # fmt: skip
     await conf.check_upstream_failures_only(
         lambda: shop.call_tool(CASE.tenant_id, request),
         lambda: shop.fail_next(CASE.read_tool, "BACKEND_UNAVAILABLE"),

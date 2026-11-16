@@ -13,22 +13,22 @@ T = "shop_001"
 REFUND = {"order_id": "NS-20512", "amount": 800}
 
 WRITES = [
-    ("create_return", {"order_id": "NS-20745", "reason": "x"}),
-    ("create_exchange", {"order_id": "NS-20745", "reason": "x"}),
-    ("create_refund", REFUND),
-    ("cancel_order", {"order_id": "NS-20960"}),
-    ("update_delivery_address", {"order_id": "NS-20955", "new_address": "5 Nile Corniche"}),
-    ("apply_voucher", {"order_id": "NS-20877", "amount": 100, "reason": "late"}),
-    ("create_ticket", {"subject": "s", "description": "d"}),
-    ("delete_customer", {"customer_id": "C-102"}),
+    ("create_return", {"order_id": "NS-20745", "reason": "x"}, "C-100"),
+    ("create_exchange", {"order_id": "NS-20745", "reason": "x"}, "C-100"),
+    ("create_refund", REFUND, "C-100"),
+    ("cancel_order", {"order_id": "NS-20960"}, "C-104"),
+    ("update_delivery_address", {"order_id": "NS-20955", "new_address": "5 Nile Corniche"}, "C-105"),
+    ("apply_voucher", {"order_id": "NS-20877", "amount": 100, "reason": "late"}, "C-100"),
+    ("create_ticket", {"subject": "s", "description": "d"}, "C-100"),
+    ("delete_customer", {"customer_id": "C-102"}, "C-102"),
 ]
 
 
-@pytest.mark.parametrize(("tool", "arguments"), WRITES, ids=[w[0] for w in WRITES])
+@pytest.mark.parametrize(("tool", "arguments", "acting"), WRITES, ids=[w[0] for w in WRITES])
 async def test_a_write_without_a_policy_id_is_refused_and_changes_nothing(
-    call: Call, shop: SimulatedShop, tool: str, arguments: dict
+    call: Call, shop: SimulatedShop, tool: str, arguments: dict, acting: str
 ) -> None:
-    result = await call(tool, arguments, policy=None, actor="human")
+    result = await call(tool, arguments, policy=None, actor="human", acting=acting)
     assert (result.status, result.error_code) == ("error", "POLICY_REQUIRED")
     assert result.audit_id is None and result.reference_id is None
     assert shop.change_count(T) == 0
@@ -45,7 +45,7 @@ async def test_an_empty_policy_id_is_not_accepted_by_the_request_model() -> None
 
 
 async def test_the_policy_check_comes_before_argument_validation(call: Call) -> None:
-    result = await call("create_refund", {"nonsense": 1}, policy=None)
+    result = await call("create_refund", {"nonsense": 1}, policy=None, acting="C-100")
     assert result.error_code == "POLICY_REQUIRED"
 
 
@@ -75,7 +75,7 @@ async def test_a_key_reused_for_different_arguments_or_another_tool_is_a_conflic
 ) -> None:
     await call("create_refund", REFUND, key="k")
     other_args = await call("create_refund", {"order_id": "NS-20745", "amount": 100}, key="k")
-    other_tool = await call("create_ticket", {"subject": "s", "description": "d"}, key="k")
+    other_tool = await call("create_ticket", {"subject": "s", "description": "d"}, key="k", acting="C-100")
     assert other_args.error_code == "IDEMPOTENCY_CONFLICT" and other_tool.error_code == "IDEMPOTENCY_CONFLICT"
     assert shop.change_count(T) == 1
 
@@ -104,7 +104,7 @@ async def test_audit_log_records_every_call(call: Call, shop: SimulatedShop) -> 
     await call("get_order", {"order_id": "NS-20877"}, key="k1", policy=None)
     await call("create_refund", REFUND, key="k2", policy="pol-9", approval="appr-1", actor="human")
     await call("create_refund", {"order_id": "NS-20512"}, key="k3")  # invalid arguments
-    await call("create_refund", {"order_id": "NS-99999", "amount": 5}, key="k4")  # not found
+    await call("create_refund", {"order_id": "NS-99999", "amount": 5}, key="k4", acting="C-100")  # not found
     log = shop.audit_log(T)
     assert [e.seq for e in log] == [1, 2, 3, 4]
     read, write, invalid, missing = log

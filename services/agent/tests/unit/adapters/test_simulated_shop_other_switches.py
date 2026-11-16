@@ -62,6 +62,7 @@ async def test_two_shops_never_share_state() -> None:
     request = ToolCallRequest(
         request_id="r", tool="create_ticket", idempotency_key="k", policy_request_id="p",
         arguments={"subject": "s", "description": "d"},
+        acting_customer_id="C-100", acting_tenant_id=T,
     )  # fmt: skip
     await a.call_tool(T, request)
     assert a.change_count(T) == 1 and b.change_count(T) == 0

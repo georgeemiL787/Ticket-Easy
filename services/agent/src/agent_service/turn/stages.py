@@ -583,6 +583,7 @@ async def _list_orders(ctx: TurnContext) -> list[dict[str, str]] | None:
         arguments={"customer_id": session.identity.customer_id},
         idempotency_key=uuid.uuid4().hex,
         acting_customer_id=acting_customer(ctx),
+        acting_tenant_id=ctx.tenant.tenant_id,
     )
     started = time.perf_counter()
     try:

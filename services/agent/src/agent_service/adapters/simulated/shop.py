@@ -22,6 +22,7 @@ from pydantic import BaseModel, ConfigDict
 from agent_service.adapters.simulated import shop_backend as backend
 from agent_service.adapters.simulated import sql_shop
 from agent_service.adapters.simulated.json_schema import validate
+from agent_service.adapters.simulated.shop_backend import Actor
 from agent_service.contracts.errors import UpstreamError
 from agent_service.contracts.tools import ToolCallRequest, ToolResult, ToolSpec
 from agent_service.ports import Clock
@@ -167,7 +168,9 @@ class SimulatedShop:
                 ownership="not_scoped",
             )
         # Ownership is checked at the shop's own data-access boundary, before any replay or handler runs, so a
-        # verified customer can never read or change another customer's order even if the core asked for it.
+        # verified customer can never read or change another customer's order even if the core asked for it. The
+        # actor is validated first (fail closed), then the target: about a foreign target the caller may learn one
+        # fact (its owner id, an authorization lookup) and nothing else — its data is never fetched.
         ownership, denial = self._ownership(t, request)
         if denial is not None:
             return self._log(t, request, denial, ownership=ownership, ownership_denied=True)
@@ -210,7 +213,7 @@ class SimulatedShop:
         applied = False
         if write and request.tool in self._uncertain:
             if self._uncertain[request.tool]:
-                outcome = t.handlers[request.tool](t.shop, request.arguments)
+                outcome = t.handlers[request.tool](t.shop, request.arguments, self._actor(t, request))
                 if isinstance(outcome, backend.Fail):
                     return self._log(t, request, _error(outcome.code, outcome.message), ownership=ownership)
                 applied = True
@@ -221,34 +224,56 @@ class SimulatedShop:
     # ---- ownership (the shop's own boundary, not the core's) ----
 
     def _ownership(self, t: _Tenant, request: ToolCallRequest) -> tuple[str, ToolResult | None]:
-        """Classify the call against the verified actor and refuse foreign order/customer scopes.
+        """Validate the acting identity, then classify the call's target against it — and refuse everything a
+        verified customer may not touch.
 
-        A foreign target answers exactly like a missing one (opaque NOT_FOUND), so the shop cannot be used to probe
-        which orders exist. Unknown targets fall through to the handler, which also answers NOT_FOUND.
+        Order of the checks (fail closed):
+        1. A protected tool without a valid authenticated actor is refused before anything is looked up: a missing
+           actor is never permission to read or change anything. The refusal (`IDENTITY_REQUIRED`) carries no data
+           and says nothing about any target.
+        2. An actor of another tenant (or one that claims a tenant it does not belong to) is refused: about that
+           actor the shop says only that the identity does not exist here.
+        3. An order target is resolved with `order_owner` — an authorization lookup that returns the owner id and
+           nothing else, never the order's payload. A foreign order answers exactly like a missing one (opaque
+           `OWNERSHIP_DENIED`), so the shop cannot be used to probe which orders exist. A customer target that is
+           not the actor is refused the same way.
+        4. Everything else falls through to the handler, whose own queries are customer- and tenant-scoped by the
+           actor (see Actor): a foreign order is a plain NOT_FOUND there, with no payload fetched.
         """
         if request.tool in OWNERSHIP_EXEMPT:
             return "not_scoped", None
+        actor_id = request.acting_customer_id
+        if actor_id is None or not actor_id.strip():
+            # No verified actor: the request is refused at the boundary, before any protected lookup. The core
+            # (identity before lookup) makes this the normal path for a not-yet-verified session; reaching it
+            # anyway means somebody skipped the identity step.
+            return "unverified", _error("IDENTITY_REQUIRED", "a verified identity is required for this information")
+        if request.acting_tenant_id is None:
+            # No acting tenant at all: the identity cannot be established, so the request is refused before
+            # anything is looked up (the real core always sends it; its absence means somebody skipped the gate).
+            return "unverified", _error("IDENTITY_REQUIRED", "a verified identity is required for this information")
+        if request.acting_tenant_id != t.tenant_id:
+            return "foreign", _error("OWNERSHIP_DENIED", f"customer {actor_id} does not exist")
+        if not t.shop.customer_exists(actor_id):
+            # Not a customer of this shop: another tenant's customer, a stale identity, or a malformed one — none
+            # of them may act here, and none of them learns whether any target exists.
+            return "unverified", _error("IDENTITY_REQUIRED", "a verified identity is required for this information")
         args = request.arguments or {}
-        scoped: str | None = None
-        scope = ""
         if isinstance(args.get("order_id"), str) and args["order_id"]:
             scope, scoped = "order", args["order_id"]
-            target = t.shop.order(scoped)
-            owner = target.get("customer_id") if target else None
+            owner = t.shop.order_owner(scoped)
+            if owner is not None and owner != actor_id:
+                # A distinct internal code lets the core hand a foreign order-off at once (as it did before the
+                # read) while the message stays as opaque as a missing order: neither the customer nor a caller
+                # learns whether it exists.
+                return "foreign", _error("OWNERSHIP_DENIED", f"{scope} {scoped} does not exist")
         elif isinstance(args.get("customer_id"), str) and args["customer_id"]:
             scope, scoped = "customer", args["customer_id"]
-            owner = scoped
-        else:
-            return "not_scoped", None
-        if owner is None or request.acting_customer_id is None:
-            # Unknown target: the handler answers NOT_FOUND. No verified actor: the core has not proven who this is;
-            # the read/write rules of the core (identity before lookup, policy before a write) still apply.
-            return "unverified", None
-        if request.acting_customer_id == owner:
-            return "own", None
-        # A distinct internal code lets the core hand a foreign order-off at once (as it did before the read) while
-        # the message stays as opaque as a missing order: neither the customer nor a caller learns whether it exists.
-        return "foreign", _error("OWNERSHIP_DENIED", f"{scope} {scoped} does not exist")
+            if scoped != actor_id:
+                return "foreign", _error("OWNERSHIP_DENIED", f"{scope} {scoped} does not exist")
+        # The actor is validated and the target (if any) is the actor's own (or does not exist, which the
+        # handler's own scoped query answers NOT_FOUND with no payload fetched).
+        return "own", None
 
     # ---- failure switches (for tests and scenarios) ----
 
@@ -340,7 +365,8 @@ class SimulatedShop:
         return copy.deepcopy(shop.records(kind) if isinstance(shop, sql_shop.SqlBackend) else shop.records[kind])
 
     def order(self, tenant_id: str, order_id: str) -> dict[str, Any] | None:
-        found = self._tenant(tenant_id).shop.order(order_id)
+        """Unscoped inspection for the audit and test witnesses only (never part of a tool call path)."""
+        found = self._tenant(tenant_id).shop.peek_order(order_id)
         return copy.deepcopy(found) if found else None
 
     # ---- internals ----
@@ -383,6 +409,7 @@ class SimulatedShop:
                 customers={c["customer_id"]: c for c in data["customers"]},
                 orders={o["order_id"]: o for o in data["orders"]},
                 today=self._clock.today,
+                tenant_id=tenant_id,
             )
             self._tenants[tenant_id] = _Tenant(tenant_id=tenant_id, tools=tools, shop=shop, handlers=backend.HANDLERS)
         return self._tenants[tenant_id]
@@ -392,7 +419,7 @@ class SimulatedShop:
         path = self._db_dir / f"{tenant_id}_shop.sqlite3" if self._db_dir is not None else None
         fresh = tenant_id in self._fresh
         self._fresh.discard(tenant_id)
-        db = sql_shop.SqlBackend(seed, self._clock.today, path, fresh=fresh)
+        db = sql_shop.SqlBackend(seed, self._clock.today, path, fresh=fresh, tenant_id=tenant_id)
         tenant = _Tenant(tenant_id=tenant_id, tools=tools, shop=db, handlers=sql_shop.HANDLERS)
         tenant.audit = [AuditEntry.model_validate_json(e) for e in db.load_audit()]
         tenant.replay = {
@@ -401,10 +428,17 @@ class SimulatedShop:
         }
         return tenant
 
+    def _actor(self, t: _Tenant, request: ToolCallRequest) -> Actor | None:
+        """The trusted actor for the data handlers: the acting context of the request, with the shop's own tenant
+        (never a caller-claimed one). None only for the pre-identity tools, which nothing here scopes by."""
+        if request.tool in OWNERSHIP_EXEMPT or not request.acting_customer_id:
+            return None
+        return Actor(request.acting_customer_id, t.tenant_id)
+
     def _finish(
         self, t: _Tenant, request: ToolCallRequest, write: bool, key: str, *, ownership: str = "not_scoped"
     ) -> ToolResult:
-        outcome = t.handlers[request.tool](t.shop, request.arguments)
+        outcome = t.handlers[request.tool](t.shop, request.arguments, self._actor(t, request))
         if isinstance(outcome, backend.Fail):
             return self._log(t, request, _error(outcome.code, outcome.message), ownership=ownership)
         audit_id = None if request.tool in self._no_audit else f"AUD-{len(t.audit) + 1:05d}"

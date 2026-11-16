@@ -100,6 +100,7 @@ async def call_read(ctx: TurnContext, tool: str, arguments: dict[str, Any]) -> R
                 arguments=arguments,
                 idempotency_key=uuid.uuid4().hex,
                 acting_customer_id=acting_customer(ctx),
+                acting_tenant_id=ctx.tenant.tenant_id,
             )
             started = time.perf_counter()
             retryable = False
@@ -146,7 +147,7 @@ def output_complete(tool: ToolSpec | None, data: dict[str, Any]) -> bool:
     return all(field in data for field in required)
 
 
-PERMANENT_FAILURES = ("IDENTITY_NOT_MAPPED", "TOOLS_REJECTED")
+PERMANENT_FAILURES = ("IDENTITY_NOT_MAPPED", "IDENTITY_REQUIRED", "TOOLS_REJECTED")
 
 
 def failed_read(ctx: TurnContext, what: str) -> Step:

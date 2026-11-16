@@ -6,7 +6,9 @@ Run from anywhere:  python ops/check_names.py [more paths to check instead of th
 What it looks for (case-insensitive, whole words, so "upstream" and "understanding" never match):
   - the old word for a group of people followed by a, b or c, written with a space, underscore, dash or nothing
     (and the same glued to a class name), and the settings that began with it;
-  - that group word on its own, except in the short list of customer-facing phrases where it means a shop's own staff;
+  - that group word on its own, except in the short list of customer-facing phrases where it means a shop's own staff
+    and except where it is the security term for an offensive work-stream (red + the group word, which is what the
+    red-team evaluation is called everywhere and has nothing to do with the old group naming);
   - the old work-stream letters, the old name for the agent's core, and the old name for the built-in fake services.
 The patterns are built from parts, so this file does not trip its own check.
 """
@@ -31,7 +33,7 @@ ALLOWED = re.compile("|".join(re.escape(p) for p in ALLOWED_PHRASES), re.IGNOREC
 PATTERNS = [
     ("a letter name", re.compile(GROUP + r"[ _-]?[abc](?![a-z])", re.IGNORECASE)),
     ("a letter name glued to a class name", re.compile(GROUP.capitalize() + r"[ABC](?![a-z])")),
-    ("the old group word", re.compile(r"\b" + GROUP + r"s?\b", re.IGNORECASE)),
+    ("the old group word", re.compile(r"(?<!red-)(?<!red )\b" + GROUP + r"s?\b", re.IGNORECASE)),
     ("a work-stream letter", re.compile(r"\b" + TRACK + r"[ _-]?[ab](?![a-z])", re.IGNORECASE)),
     ("the old name for the core", re.compile(r"\b" + CORE + r"\b", re.IGNORECASE)),
     ("the old name for the fake services", re.compile(r"\bstand[-_]?ins?\b", re.IGNORECASE)),
@@ -40,6 +42,10 @@ PATTERNS = [
 # Files that may keep a match, each with the reason. Keep this short; fix the file instead of widening it.
 EXCEPTIONS: dict[str, str] = {
     "docs/reports/eval_runs/knowledge/db-build_noon_eg.txt": "recorded output of a command run before the rename: it shows the old folder in a path",
+    # Historical V4 records (committed 2026-11-16, kept verbatim): their live-LLM scenario names use the old
+    # letter name. They are execution records and must not be rewritten.
+    "services/agent/eval/redteam/coverage_registry.yaml": "historical V4 record: its scenario names keep the old letter name, preserved verbatim",
+    "services/agent/eval/redteam/gap_report.md": "historical V4 record: its coverage table keeps the old letter name, preserved verbatim",
 }
 
 
@@ -60,6 +66,10 @@ def hits_in(text: str):
 
 
 def main(argv: list[str]) -> int:
+    # Print in UTF-8 whatever console the caller has: the repository text is UTF-8 and a test reads this output
+    # back as UTF-8, so a cp1252 console would otherwise poison the stream.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     names = argv or tracked_files()
     problems: list[str] = []
     for rel in names:

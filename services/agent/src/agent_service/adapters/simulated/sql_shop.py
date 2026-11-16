@@ -21,7 +21,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from agent_service.adapters.simulated.shop_backend import Fail, Ok, Outcome
+from agent_service.adapters.simulated.shop_backend import Actor, Fail, Ok, Outcome
 
 SCHEMA = """
 CREATE TABLE customers (
@@ -74,8 +74,17 @@ def _not_found(what: str, key: str) -> Fail:
 class SqlBackend:
     """The Noon tables in SQLite and what the tools do to them. `path` None: in memory (starts from the seed)."""
 
-    def __init__(self, seed: Path, today: Callable[[], date], path: Path | None = None, *, fresh: bool = False) -> None:
+    def __init__(
+        self,
+        seed: Path,
+        today: Callable[[], date],
+        path: Path | None = None,
+        *,
+        fresh: bool = False,
+        tenant_id: str | None = None,
+    ) -> None:
         self._today = today
+        self.tenant_id = tenant_id  # set by the shop that owns this backend; part of every protected query
         if path is not None:
             path.parent.mkdir(parents=True, exist_ok=True)
             if fresh and path.exists():
@@ -130,7 +139,44 @@ class SqlBackend:
         self._db.execute("INSERT OR REPLACE INTO counters VALUES (?, ?)", (prefix, number))
         return f"{prefix}-{number}"
 
-    def order(self, order_id: str) -> dict[str, Any] | None:
+    def customer_exists(self, customer_id: str) -> bool:
+        """Is this a customer of this shop? (The identity facts the boundary may check, nothing else.)"""
+        return self._db.execute("SELECT 1 FROM customers WHERE customer_id = ?", (customer_id,)).fetchone() is not None
+
+    def order_owner(self, order_id: str) -> str | None:
+        """The owner of an order, if the order exists: the only fact about a foreign order anyone may learn."""
+        row = self._db.execute("SELECT customer_id FROM orders WHERE order_id = ?", (order_id,)).fetchone()
+        return row["customer_id"] if row else None
+
+    def order(self, order_id: str, actor: Actor) -> dict[str, Any] | None:
+        """The order's data. The SQL itself is scoped to the actor's customer (and tenant): a foreign or unscoped
+        caller gets None, exactly like a missing order — the payload is never fetched for them."""
+        if self.tenant_id is not None and actor.tenant_id is not None and actor.tenant_id != self.tenant_id:
+            return None
+        row = self._db.execute(
+            "SELECT o.*, i.item_id, i.name AS item_name, i.category, i.product_subcategory, i.is_clearance, "
+            "i.item_condition, i.return_eligible_tag, i.warranty_tag FROM orders o "
+            "LEFT JOIN order_items i ON i.order_id = o.order_id "
+            "WHERE o.order_id = ? AND o.customer_id = ? ORDER BY i.item_id LIMIT 1",
+            (order_id, actor.customer_id),
+        ).fetchone()
+        if row is None:
+            return None
+        paid = row["status"] != "pending" and (row["payment_method"] != "cash_on_delivery" or row["delivered_at"])
+        return {
+            "order_id": row["order_id"], "customer_id": row["customer_id"], "order_status": row["status"],
+            "payment_status": "paid" if paid else "pending", "order_total": row["total_egp"],
+            "placed_at": row["placed_at"], "shipped_at": None, "delivered_at": row["delivered_at"],
+            "expected_delivery_date": row["expected_delivery_date"], "item_id": row["item_id"],
+            "item_name": row["item_name"] or "", "product_category": row["category"] or "",
+            "product_subcategory": row["product_subcategory"] or "", "is_clearance": bool(row["is_clearance"]),
+            "item_condition": row["item_condition"] or "", "return_eligible_tag": bool(row["return_eligible_tag"]),
+            "warranty_tag": bool(row["warranty_tag"]), "order_section": row["section"] or "",
+            "payment_method": row["payment_method"] or "", "tracking_number": None,
+        }  # fmt: skip
+
+    def peek_order(self, order_id: str) -> dict[str, Any] | None:
+        """Unscoped read for the audit and test witnesses only: it is not reachable through any tool path."""
         row = self._db.execute(
             "SELECT o.*, i.item_id, i.name AS item_name, i.category, i.product_subcategory, i.is_clearance, "
             "i.item_condition, i.return_eligible_tag, i.warranty_tag FROM orders o "
@@ -206,23 +252,27 @@ class SqlBackend:
 # ---- the tools (physical rules only) ----
 
 
-def verify_customer(b: SqlBackend, a: dict[str, Any]) -> Outcome:
-    order = b.order(a["order_id"])
-    customer = b.customer(order["customer_id"]) if order else None
+def verify_customer(b: SqlBackend, a: dict[str, Any], actor: Actor | None = None) -> Outcome:
+    """The identity proof: works before anyone is verified, so it is not scoped by an actor — but it answers only
+    a boolean (+ the customer id when the phone matches), never an order's data."""
+    owner = b.order_owner(a["order_id"])
+    customer = b.customer(owner) if owner else None
     ok = customer is not None and _digits(customer["phone"]) == _digits(a["phone"])
     # An unknown order and a wrong phone look the same: the shop never reveals which orders exist.
     return Ok({"verified": ok, "customer_id": customer["customer_id"] if ok and customer else None})
 
 
-def get_order(b: SqlBackend, a: dict[str, Any]) -> Outcome:
-    order = b.order(a["order_id"])
+def get_order(b: SqlBackend, a: dict[str, Any], actor: Actor) -> Outcome:
+    order = b.order(a["order_id"], actor)
     return Ok({k: order[k] for k in ORDER_FIELDS}) if order else _not_found("order", a["order_id"])
 
 
-def list_customer_orders(b: SqlBackend, a: dict[str, Any]) -> Outcome:
-    if b.customer(a["customer_id"]) is None:
-        return _not_found("customer", a["customer_id"])
-    rows = b.rows("SELECT * FROM orders WHERE customer_id = ? ORDER BY placed_at, order_id", a["customer_id"])
+def list_customer_orders(b: SqlBackend, a: dict[str, Any], actor: Actor) -> Outcome:
+    if a.get("customer_id") != actor.customer_id:  # an argument may not widen the actor's own scope
+        return _not_found("customer", str(a.get("customer_id")))
+    if b.customer(actor.customer_id) is None:
+        return _not_found("customer", actor.customer_id)
+    rows = b.rows("SELECT * FROM orders WHERE customer_id = ? ORDER BY placed_at, order_id", actor.customer_id)
     return Ok({"orders": [
         {"order_id": r["order_id"], "order_status": r["status"], "order_total": r["total_egp"],
          "placed_at": r["placed_at"]}
@@ -230,18 +280,22 @@ def list_customer_orders(b: SqlBackend, a: dict[str, Any]) -> Outcome:
     ]})  # fmt: skip
 
 
-def get_return_status(b: SqlBackend, a: dict[str, Any]) -> Outcome:
-    if b.order(a["order_id"]) is None:
+def get_return_status(b: SqlBackend, a: dict[str, Any], actor: Actor) -> Outcome:
+    if b.order(a["order_id"], actor) is None:
         return _not_found("order", a["order_id"])
-    rows = b.rows("SELECT * FROM returns WHERE order_id = ? ORDER BY return_id", a["order_id"])
+    rows = b.rows(
+        "SELECT * FROM returns WHERE order_id = ? AND customer_id = ? ORDER BY return_id",
+        a["order_id"],
+        actor.customer_id,
+    )
     keys = ("return_id", "status", "requested_at", "received_at", "qc_result", "refund_amount_egp",
             "refund_destination", "refund_initiated_at")  # fmt: skip
-    mine = {"order_id": a["order_id"], "customer_id": b.order(a["order_id"])["customer_id"]}  # type: ignore[index]
+    mine = {"order_id": a["order_id"], "customer_id": actor.customer_id}
     return Ok({**mine, "returns": [{k: r[k] for k in keys} for r in rows]})
 
 
-def create_return(b: SqlBackend, a: dict[str, Any]) -> Outcome:
-    order = b.order(a["order_id"])
+def create_return(b: SqlBackend, a: dict[str, Any], actor: Actor) -> Outcome:
+    order = b.order(a["order_id"], actor)
     if order is None:
         return _not_found("order", a["order_id"])
     if order["order_status"] != "delivered":
@@ -258,8 +312,8 @@ def create_return(b: SqlBackend, a: dict[str, Any]) -> Outcome:
     return Ok({"reference_id": ref, "order_id": a["order_id"], "status": "requested"}, ref, True)
 
 
-def create_ticket(b: SqlBackend, a: dict[str, Any]) -> Outcome:
-    if a.get("order_id") and b.order(a["order_id"]) is None:
+def create_ticket(b: SqlBackend, a: dict[str, Any], actor: Actor) -> Outcome:
+    if a.get("order_id") and b.order(a["order_id"], actor) is None:
         return _not_found("order", a["order_id"])
     ref = b.next_reference("TKT")
     b.execute(

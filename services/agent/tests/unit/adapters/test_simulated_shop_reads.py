@@ -60,7 +60,7 @@ async def test_get_order_returns_the_facts_the_rules_need(call: Call) -> None:
 
 
 async def test_get_order_not_found(call: Call) -> None:
-    result = await call("get_order", {"order_id": "NS-99999"})
+    result = await call("get_order", {"order_id": "NS-99999"}, acting="C-100")
     assert (result.status, result.error_code, result.retryable) == ("error", "NOT_FOUND", False)
     assert result.audit_id is None
 
@@ -70,7 +70,11 @@ async def test_list_customer_orders_is_ordered_by_date(call: Call) -> None:
     orders = result.data["orders"]
     assert [o["order_id"] for o in orders] == ["NS-20512", "NS-20745", "NS-20877"]
     assert set(orders[0]) == {"order_id", "order_status", "order_total", "placed_at"}
-    assert (await call("list_customer_orders", {"customer_id": "C-999"})).error_code == "NOT_FOUND"
+    # a customer id that is not the verified customer's (unknown, or another customer's) is refused the same
+    # opaque way, so the shop cannot be used to probe which customers exist
+    assert (await call("list_customer_orders", {"customer_id": "C-999"}, acting="C-100")).error_code == (
+        "OWNERSHIP_DENIED"
+    )
 
 
 async def test_reads_do_not_need_a_policy_id_and_change_nothing(call: Call, shop: SimulatedShop) -> None:

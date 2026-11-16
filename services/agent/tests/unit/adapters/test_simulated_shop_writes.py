@@ -39,8 +39,8 @@ async def test_every_write_returns_a_reference_and_an_audit_id(
 
 
 async def test_reference_numbers_count_up_per_kind(call: Call) -> None:
-    first = await call("create_ticket", {"subject": "a", "description": "b"})
-    second = await call("create_ticket", {"subject": "c", "description": "d"})
+    first = await call("create_ticket", {"subject": "a", "description": "b"}, acting="C-100")
+    second = await call("create_ticket", {"subject": "c", "description": "d"}, acting="C-100")
     assert (first.reference_id, second.reference_id) == ("TKT-30001", "TKT-30002")
 
 
@@ -53,7 +53,9 @@ async def test_create_return_only_for_delivered_orders_and_only_once(call: Call,
     assert exchange.error_code == "REJECTED"  # an order cannot be returned and exchanged at once
     shipped = await call("create_return", {"order_id": "NS-20877", "reason": "x"})
     assert shipped.error_code == "REJECTED" and "delivered" in str(shipped.error_message)
-    assert (await call("create_return", {"order_id": "NS-00000", "reason": "x"})).error_code == "NOT_FOUND"
+    assert (await call("create_return", {"order_id": "NS-00000", "reason": "x"}, acting="C-100")).error_code == (
+        "NOT_FOUND"
+    )
     assert shop.change_count(T) == 1
 
 

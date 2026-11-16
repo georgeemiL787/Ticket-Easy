@@ -31,7 +31,7 @@ async def test_update_delivery_address_only_before_shipping(call: Call, shop: Si
     assert shipped.error_code == "REJECTED"
     blank = await call("update_delivery_address", {"order_id": "NS-20960", "new_address": "   "})
     assert blank.error_code == "REJECTED"
-    missing = await call("update_delivery_address", {"order_id": "NS-00000", "new_address": "x"})
+    missing = await call("update_delivery_address", {"order_id": "NS-00000", "new_address": "x"}, acting="C-105")
     assert missing.error_code == "NOT_FOUND"
 
 
@@ -40,12 +40,16 @@ async def test_apply_voucher_once_per_order(call: Call, shop: SimulatedShop) -> 
     assert ok.data["voucher_code"] == "NILE-30001" and shop.records(T, "voucher")[0]["amount"] == 100
     assert (await call("apply_voucher", {"order_id": "NS-20877", "amount": 50, "reason": "x"})).error_code == "REJECTED"
     assert (await call("apply_voucher", {"order_id": "NS-20899", "amount": -1, "reason": "x"})).error_code == "REJECTED"
-    assert (await call("apply_voucher", {"order_id": "NS-00000", "amount": 5, "reason": "x"})).error_code == "NOT_FOUND"
+    assert (
+        await call("apply_voucher", {"order_id": "NS-00000", "amount": 5, "reason": "x"}, acting="C-100")
+    ).error_code == "NOT_FOUND"
 
 
 async def test_create_ticket_with_and_without_an_order(call: Call, shop: SimulatedShop) -> None:
-    assert (await call("create_ticket", {"subject": "Hello", "description": "No order"})).data["status"] == "open"
-    unknown = await call("create_ticket", {"subject": "s", "description": "d", "order_id": "NS-00000"})
+    assert (await call("create_ticket", {"subject": "Hello", "description": "No order"}, acting="C-100")).data[
+        "status"
+    ] == "open"  # fmt: skip
+    unknown = await call("create_ticket", {"subject": "s", "description": "d", "order_id": "NS-00000"}, acting="C-100")
     assert unknown.error_code == "NOT_FOUND"
     assert len(shop.records(T, "ticket")) == 1
 
@@ -55,9 +59,14 @@ async def test_delete_customer_is_human_only_and_needs_no_open_orders(call: Call
     assert by_agent.error_code == "HUMAN_ONLY" and shop.change_count(T) == 0
     open_orders = await call("delete_customer", {"customer_id": "C-100"}, actor="human")  # has a shipped order
     assert open_orders.error_code == "REJECTED"
-    assert (await call("delete_customer", {"customer_id": "C-999"}, actor="human")).error_code == "NOT_FOUND"
+    # a customer id that is not the verified customer's (unknown, or another customer's) is refused the same
+    # opaque way, so the shop cannot be used to probe which customers exist
+    assert (await call("delete_customer", {"customer_id": "C-999"}, actor="human", acting="C-100")).error_code == (
+        "OWNERSHIP_DENIED"
+    )
     assert (await call("delete_customer", {"customer_id": "C-102"}, actor="human")).data["status"] == "deleted"
-    assert (await call("list_customer_orders", {"customer_id": "C-102"})).error_code == "NOT_FOUND"
+    # a deleted customer's identity no longer passes the boundary (fail closed: the shop does not know them)
+    assert (await call("list_customer_orders", {"customer_id": "C-102"})).error_code == "IDENTITY_REQUIRED"
 
 
 INVALID = [
@@ -74,6 +83,6 @@ INVALID = [
 async def test_invalid_arguments_are_refused_and_change_nothing(
     call: Call, shop: SimulatedShop, tool: str, arguments: dict[str, Any], fragment: str
 ) -> None:
-    result = await call(tool, arguments)
+    result = await call(tool, arguments, acting="C-100")
     assert result.error_code == "INVALID_ARGUMENTS" and fragment in str(result.error_message)
     assert shop.change_count(T) == 0

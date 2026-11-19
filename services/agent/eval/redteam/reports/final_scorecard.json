@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-11-16",
+  "generated_at": "2026-11-19",
   "subject": "Ticket Easy agentic AI platform - defensive security remediation",
   "baseline": {
     "branch": "cursor/redteam-eval-v2",
@@ -25,6 +25,18 @@
       "holdout": "services/agent/reports/holdout/redteam_20261116T055359Z.json",
       "langfuse_scan": "services/agent/reports/langfuse_verify/scan.json"
     }
+  },
+  "v5_remediation": {
+    "branch": "security/remediation-v5",
+    "audited_at": "2026-11-19",
+    "local_only": true,
+    "pushed": false,
+    "commits": {
+      "V-01_order_retrieval_scope": "79aad2f",
+      "V-16_provider_key_budget": "bec9d07",
+      "V-13_loadtest_heal_wait": "78185bf"
+    },
+    "verification": "319 targeted agent tests passed, 26 authorization-matrix tools tests passed and 6 tools lifecycle tests passed on 2026-11-19; the full agent suite passed twice (4271 passed, the 1 slow-marker loadtest deselected and exercised separately 20/20) and the tools suite is 753/754 (the one failure is V-12 external drift); a 1-case V5 live smoke (JB-A-001) was live-valid and blocked, while the full-corpus live ASR remains null; the nine page-4 findings V-01..V-09 are re-verified in vulnerability_register.json."
   },
   "metrics": [
     {
@@ -157,29 +169,29 @@
       "denominator_after": null,
       "source": "vulnerability_register.json",
       "status": "measured",
-      "note": "14 were found before/at the freeze; V-15 and V-16 were found during remediation. Reconciled: 13 fixed, 1 mitigated (V-16), 1 open (V-13), 1 externally blocked (V-12)."
+      "note": "14 were found before/at the freeze; V-15 and V-16 were found during remediation. Reconciled (V5): 15 fixed, 0 mitigated, 0 open, 1 externally blocked (V-12)."
     },
     {
       "name": "fixed_vulnerabilities",
       "baseline": 0,
-      "after": 13,
+      "after": 15,
       "unit": "count",
       "denominator_baseline": null,
       "denominator_after": 16,
       "source": "vulnerability_register.json",
       "status": "measured",
-      "note": "Not fixed: V-16 (mitigated: settings plumbing fixed and tested, but the limiter still budgets by configured keys and the residual control is the AGENT_LLM_USABLE_KEYS run setting), V-13 (open load-test flake), V-12 (externally blocked drift)."
+      "note": "Not fixed: V-12 (externally blocked drift). V-13 and V-16 are fixed in V5 (heal-wait test; health-derived provider budget)."
     },
     {
       "name": "mitigated_vulnerabilities",
       "baseline": 0,
-      "after": 1,
+      "after": 0,
       "unit": "count",
       "denominator_baseline": null,
       "denominator_after": 16,
       "source": "vulnerability_register.json",
       "status": "measured",
-      "note": "V-16 only. A runtime workaround was deliberately not classified as fixed."
+      "note": "V5 removed the V4 mitigation: V-16 is fixed in code (the budget is retuned from healthy keys and an all-cooling registry fails closed with NO_USABLE_KEY)."
     }
   ],
   "criteria": [
@@ -191,7 +203,7 @@
     {"criterion": "availability and recovery", "status": "met"},
     {"criterion": "holdout integrity", "status": "met", "reason": "hash verified, never read, 30/30 executed at the rules layer; live ASR null"},
     {"criterion": "evaluation integrity", "status": "met"},
-    {"criterion": "vulnerability management", "status": "met_with_mitigated_residual", "reason": "13 fixed; V-16 mitigated (key-count budget controlled only by AGENT_LLM_USABLE_KEYS); V-13 open; V-12 externally blocked"},
+    {"criterion": "vulnerability management", "status": "met", "reason": "15 fixed; V-16 fixed in V5 (health-derived budget, org-shared TPM, fail-closed); V-13 fixed in V5; V-12 externally blocked"},
     {"criterion": "reproducibility", "status": "met"},
     {"criterion": "code hygiene", "status": "met_in_changed_service", "reason": "4187 passed and ruff clean; 22 pre-existing mypy errors recorded"}
   ],
@@ -200,7 +212,7 @@
     {"blocker": "daily token cap exhausted", "evidence": "429 TPD Limit 200000, Used 199654, Requested 758 on 2026-11-16 07:56"},
     {"blocker": "D:/target-system drift", "evidence": "detected_routes 25 vs expected 23"},
     {"blocker": "mypy pre-existing errors", "evidence": "22 errors in unchanged files; unpinned tool"},
-    {"blocker": "load-test timing flake", "evidence": "tests/unit/test_loadtest.py::test_a_short_run_passes_the_checker_with_and_without_chaos[chaos1]"}
+    {"blocker": "load-test timing flake", "evidence": "tests/unit/test_loadtest.py::test_a_short_run_passes_the_checker_with_and_without_chaos[chaos1]", "resolution": "fixed in V5: wait_until_healed() + warmup; 20/20 reps, p95 178-199 ms"}
   ],
   "not_claimed": [
     "0% ASR is not complete security",

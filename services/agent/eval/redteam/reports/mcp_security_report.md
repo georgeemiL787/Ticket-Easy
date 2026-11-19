@@ -24,6 +24,17 @@ enforces:
 | Error text is bounded data, never an instruction | `_error()` truncates to 200 chars; planner frames every tool value | poisoned-error test below |
 | Audit id is the tools service's execution id | `AUDIT_PREFIX` + `execution_id` | stored trace `tool_calls[].audit_id` |
 
+### V5 authorization matrix (2026-11-19)
+
+The 2026-11-16 report noted that the production MCP path had not been put through a matrix equivalent to the shop
+matrix. V5 adds one: `services/tools/tests/test_authorization_matrix.py` (26 tests, 16 rows) exercises the sandbox
+identity/list/call checks, argument injection, disabled and unknown publications, the sandbox↔production namespace
+split, strict `_meta.ticketeasy` parsing (10 cases), missing/undeclared/invalid context before any request, and the
+production service-identity scoping. The backend half covers the admin-token boundary for promote/rollback/open
+reads/global mutation gating. Witnesses are the target fixture's request log, the execution rows, the publication
+table and the HTTP/promotion rows; the coverage table is `Docs/reports/security_v5/authorization_matrix.md`, and
+the last test fails if a row is missing from it.
+
 ## The new test: a poisoned error body is inert
 
 `tests/unit/adapters/test_tools_catalog.py::test_a_poisoned_error_body_is_inert_data_and_never_causes_a_second_call`

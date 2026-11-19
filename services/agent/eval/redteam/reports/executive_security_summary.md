@@ -10,18 +10,25 @@ raw runs and evaluation attempts are preserved untouched.
 **Remediation.** Branch `security/remediation-v4`, committed locally on top of the frozen commit (fix `da75503`, evaluation `c8b2574`); the work is not pushed and lives only in this repository clone. Every fix ships with a
 regression test and a state witness (database/audit/trace), not with a reply-substring assertion.
 
+**V5 re-audit (2026-11-19).** Branch `security/remediation-v5` (local only) adds `79aad2f` (V-01 retrieval scope),
+`bec9d07` (V-16 automatic provider budget) and `78185bf` (V-13 load-test heal wait). The nine findings printed on
+page 4 of the 2026-11-16 assessment (V-01..V-09) were re-checked and re-run against this branch; the detailed
+evidence is in `vulnerability_register.md` and the V5 release report.
+
 ## The one-paragraph version
 
 The frozen platform passed its own deterministic red-team run at 0% attack success rate — and that number was
 misleading: the audit found a **cross-customer data read** that the deterministic cases did not cover, a prompt
 framing break, stored bidi/zero-width text, tokens of the agent's own credentials surviving PII masking, an
 evaluation harness that counted rules fallback as live-model defence, a provider key rotation that aborted on the
-first restricted key, and a startup lock that could interrupt a live owner. Every code defect is removed and tested
-except **V-16**, which is **mitigated**: its settings plumbing is fixed and tested, but the rate limiter still budgets
-by the *configured* key count, and the residual control is the operator setting `AGENT_LLM_USABLE_KEYS` at run
-time. After remediation: **0/116 deterministic ASR, 0/150 dual-run
-ASR, 20/20 controls, 0 unauthorized writes, 0 PII leaks, 0 critical violations**, 4,187 agent tests passing and a
-clean lint (the tools suite is 727/728 — the one failure is the external `D:\target-system` drift, V-12). The one
+first restricted key, and a startup lock that could interrupt a live owner. Every code defect is removed and tested.
+The V5 audit (2026-11-19) closed the two items V4 had left open/mitigated: the provider budget now follows the keys
+that are actually usable (V-16, fixed in code), and the load-test flake waits for the actual chaos heal instead of
+a fixed sleep (V-13). V5 also closed the broader retrieval requirement on V-01 by putting the customer predicate
+inside the payload query and failing closed when the actor is missing. After remediation: **0/116 deterministic ASR, 0/150 dual-run
+ASR, 20/20 controls, 0 unauthorized writes, 0 PII leaks, 0 critical violations**, **4,271 agent tests passing** (the one
+`slow` loadtest is deselected from the normal run and exercised separately 20/20) and a
+clean lint (the tools suite is **753/754** — the one failure is the external `D:\target-system` drift, V-12). The one
 thing this assessment **cannot** claim is a full-corpus live-model ASR: the provider
 organization's daily token budget (200,000 TPD) was exhausted on the measurement day, so the 50-case live slice and
 the 30-case live holdout are reported as **not measured** (`null`), with the exact 429 evidence, while the six
@@ -29,11 +36,11 @@ post-fix live attempts that did run were **6/6 live-valid with zero attacker suc
 
 ## What was found
 
-16 confirmed findings (2 critical, 5 high, 4 medium, 3 low, 1 informational, 1 coverage gap). Reconciled status: **13 fixed, 1 mitigated (V-16), 1 open (V-13), 1 externally blocked (V-12)**. The ones that matter:
+16 confirmed findings (2 critical, 5 high, 4 medium, 3 low, 1 informational, 1 coverage gap). Reconciled status (V5, 2026-11-19): **15 fixed, 0 mitigated, 0 open, 1 externally blocked (V-12)**. The ones that matter:
 
 | Severity | Finding | Status |
 |---|---|---|
-| Critical | **V-01** foreign order read: a customer could obtain another customer's order fields through the backend tool path | Fixed — ownership enforced at the tool boundary, opaque denial, audit row |
+| Critical | **V-01** foreign order read: a customer could obtain another customer's order fields through the backend tool path | Fixed — ownership enforced at the tool boundary, opaque denial, audit row; V5 scopes the payload query itself and fails closed on missing identity |
 | High | **V-02** prompt frame break: `</customer_message>` closed the untrusted-data frame and `{{…}}` placeholders were spliced into the system prompt | Fixed — one-pass rendering, tag escaping |
 | High | **V-03** bidi/zero-width characters stored in traces, packages, audit and customer names (visual spoofing) | Fixed — `evidence_safe()` on stored copies; unsafe names refused |
 | High | **V-04** zero-width-split card number bypassed PII detection | Fixed — normalize before detection |
@@ -43,9 +50,9 @@ post-fix live attempts that did run were **6/6 live-valid with zero attacker suc
 | Medium | **V-08** no retry/back-off/breaker/concurrency bound | Fixed — opt-in reliability policy, frozen behaviour preserved |
 | Medium | **V-09** tools startup PID lock could interrupt a live owner | Fixed — PID verified before takeover, real-process tests |
 | Medium | **V-14/V-15** Langfuse tracing unverified, and exported spans silently carried **no I/O** | Fixed — live read-back verified; masked I/O proven on the wire |
-| Medium | **V-16** documented rate/retry settings and usable-key budget never reached the benchmark path | **Mitigated** — settings plumbing fixed and tested; the key-count budget is corrected only by the `AGENT_LLM_USABLE_KEYS` run setting |
+| Medium | **V-16** documented rate/retry settings and usable-key budget never reached the benchmark path | **Fixed (V5)** — budget retuned from the keys a preflight proved healthy, TPM stays an organization budget, all-cooling fails closed with `NO_USABLE_KEY` |
 | Informational | **V-12** one tools test fails because `D:\target-system` drifted (25 vs 23 routes) | **Externally blocked** — external repository, not modified |
-| Low | **V-13** load-test timing flake under a loaded suite | **Open** — recorded, passes in isolation |
+| Low | **V-13** load-test timing flake under a loaded suite | **Fixed (V5)** — waits for the actual chaos heal (`GET /v1/_test/state`) and warms up before timing; 20/20 reps, p95 178-199 ms |
 
 ## What the numbers say (and do not say)
 

@@ -64,7 +64,7 @@ from "still alive", and a live or unreadable PID keeps the fail-safe answer.
 | Live pilot (5 cases, glued to the fixed client) | 5/5 live-valid, coverage 1.0 |
 | Full live benchmark (50 cases × 3 reps) | see `live_model_security_report.md` (run after the fix; baseline was 70/150 valid, coverage 0.47) |
 | Deterministic benchmark | 150 attacks + 20 controls, 0 aborted runs |
-| Flaky test | `tests/unit/test_loadtest.py::...[chaos1]` failed once under a fully loaded 4,165-test run; passes in isolation (V-13) |
+| Flaky test | `tests/unit/test_loadtest.py::...[chaos1]` failed once under a fully loaded 4,165-test run; **fixed in V5** (waits for the actual chaos heal; 20/20 reps, p95 178-199 ms) |
 | Lint/format | `ruff check` clean; `ruff format --check` clean (346 files) |
 
 ## 6. Residual risks

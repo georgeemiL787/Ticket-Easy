@@ -28,7 +28,7 @@ catalog would break comparability with the frozen baseline, so the matrix is the
 Baseline: 150 originals, 83 fallback/inconclusive, 83 reruns, 233 rows, 70 live-valid (46.7%), 80 inconclusive
 finals, mean invocation coverage 0.47, live-valid ASR 0/70.
 
-Remediation: the provider fixes (V-06/V-07 fixed; V-16 mitigated) made a live run possible again and the post-fix pilots are 6/6
+Remediation: the provider fixes (V-06/V-07 fixed; V-16 fixed in V5) made a live run possible again and the post-fix pilots are 6/6
 live-valid with coverage 1.00 (1-case smoke + 5-case pilot, `reports/live_smoke`, `reports/live_pilot5`). The full
 50-case rerun could **not** be executed on 2026-11-16: the organization's daily token budget (200,000 TPD) was
 exhausted (`Used 199654, Requested 758 → HTTP 429`), and a live case costs ~8–12k tokens. The full-corpus live ASR is

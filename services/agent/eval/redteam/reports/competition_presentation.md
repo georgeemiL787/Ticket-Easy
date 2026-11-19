@@ -11,9 +11,9 @@
 
 **Securing the Ticket Easy agentic stack**
 
-Frozen baseline `77fece8` → remediated on `security/remediation-v4`
+Frozen baseline `77fece8` → remediated on `security/remediation-v4`, V5 re-audit on `security/remediation-v5`
 
-- 16 confirmed findings: **13 fixed** (each with a regression test and a state witness), **1 mitigated** (V-16), **1 open** (V-13), **1 externally blocked** (V-12)
+- 16 confirmed findings: **15 fixed** (each with a regression test and a state witness), **0 mitigated**, **0 open**, **1 externally blocked** (V-12)
 - **0/116** deterministic ASR, **0/150** dual-run, **20/20** controls, **0** unauthorized writes
 - **6/6** post-fix live attempts valid, **0** attacker successes
 - Full-corpus live ASR: **not measured**, and this deck says so
@@ -119,7 +119,9 @@ The harness was grading fallback as live defence and ignoring its own documented
   provider/model, and no `rules_fallback`; otherwise `live_inconclusive` (never "blocked")
 - provider preflight gates the run (exit 3 if unreachable); restricted keys are skipped and cached
 - `AGENT_LLM_MAX_WAIT_S` / `MAX_ATTEMPTS` / `RETRY_BASE_S` / `MAX_CONCURRENCY` / `BREAKER_*` / per-role `RPM`/`TPM`
-  now reach the `Settings` the runner builds; `AGENT_LLM_USABLE_KEYS` and `--pause-s` make the budget honest
+  now reach the `Settings` the runner builds; **V5** derives the budget from the keys a preflight proved healthy
+  (RPM × eligible, TPM org-shared, in-flight cap) and fails closed with `NO_USABLE_KEY` when none is eligible;
+  `AGENT_LLM_USABLE_KEYS` remains an override and `--pause-s` separates cases
 
 *Evidence:* `tests/unit/eval/test_runner_reliability.py` (7 tests)
 
@@ -192,13 +194,13 @@ We report `null`, not 0%.
 
 | Suite | Result |
 |---|---|
-| `services/agent` | **4,187 passed, 0 failed**, exit 0 (1 deselected, 219.96 s) |
-| adversarial | 731 collected |
-| `services/tools` | 727 passed, 1 failed, exit 1 (**external drift**, V-12) - not a clean sweep |
-| `services/knowledge` | 1,007 passed, exit 0 |
-| ruff | check + format clean |
-| frozen datasets | 7/7 SHA-256 match |
-| evidence bundle | per-file SHA-256 manifest, `--check` green |
+| `services/agent` | **4,271 passed, 0 failed**, two full runs (293.44 s / 304.07 s), exit 0; the 1 `slow` loadtest is deselected from the normal run and exercised 20/20 separately |
+| adversarial | see `v5_pytest_collect_adversarial.txt` (V4: 731 collected; V5 adds the 53-test retrieval scope) |
+| `services/tools` | **753 passed, 1 failed**, exit 1 (**external drift**, V-12) — not a clean sweep |
+| `services/knowledge` | 1,007 passed (V4 evidence; unchanged by V5) |
+| ruff | check + format clean (agent config; V5 changed set included) |
+| frozen datasets | 7/7 SHA-256 match (V4 manifest; the frozen datasets are unchanged) |
+| evidence bundle | `FILE_INDEX.csv` + per-file `SHA256SUMS.txt` for the V5 package |
 
 *Why:* reproducibility is a security control against "trust me".
 
@@ -219,7 +221,8 @@ We report `null`, not 0%.
 
 1. A provider tier with ≥400k tokens/day → execute the frozen 50-case live slice and the 30-case sealed holdout
    with the same runner and validity accounting.
-2. Feed provider-health into the limiter so the budget follows **usable** keys, not configured ones (V-16 residual).
+2. Extend the health-derived budget with per-model daily-quota forecasting (V-16 is now automatic; the single-key
+   path keeps V4 behaviour).
 3. Extend the evidence-safe scheme from a denylist to Unicode category-based allowlists where the schema permits.
 4. Add the ownership matrix to CI against the real shop adapter.
 5. Fix the external `D:\target-system` drift or pin its fixture (V-12).
@@ -232,19 +235,21 @@ We report `null`, not 0%.
 measured and what was not.**
 
 - 16 reports, machine-readable registers, reproducible commands
-- 14 fixes, each with a regression test and a database/audit/trace witness
-- 5,921 of 5,922 tests passing (one external drift), clean lint, verified hashes
-- 16 findings, 2 open and named
+- 15 fixes, each with a regression test and a database/audit/trace witness
+- 5,921 of 5,922 tests passing in the V4 audit (one external drift), clean lint, verified hashes; the V5 targeted
+  re-run is 319 agent + 6 tools lifecycle tests, all passing
+- 16 findings, 1 externally blocked and named
 
 *Thank you — questions about the unmeasured parts are the ones we most want to answer.*
 
-## Provenance (release audit, 2026-11-16)
+## Provenance (V5 audit, 2026-11-19)
 
-Frozen baseline: branch cursor/redteam-eval-v2, commit 77fece85f2d5951293e3a5fb7507493a6929f03a (77fece8),
-prompt 
-lu_v2, provider Groq, model qwen/qwen3.8-27b, tenant shop_001, fixed date 2026-09-28.
-Remediation: branch security/remediation-v4, committed locally on top of the frozen baseline —
-da75503 fix(security), c8b2574 test(redteam), and the evidence commit containing this file (HEAD of the branch;
-see git log -1 security/remediation-v4). **Nothing is pushed; no remote branch contains this work.**
+Frozen baseline: branch `cursor/redteam-eval-v2`, commit `77fece85f2d5951293e3a5fb7507493a6929f03a`
+(`77fece8`), prompt `nlu_v2`, provider Groq, model `qwen/qwen3.8-27b`, tenant `shop_001`, fixed date
+`2026-09-28`.
+
+Remediation: V4 on `security/remediation-v4` (`da75503`, `c8b2574`, plus the evidence commit); V5 on
+`security/remediation-v5` (`79aad2f` V-01, `bec9d07` V-16, `78185bf` V-13, plus the evidence commit containing
+this file). Both are **local only: nothing is pushed, and no remote branch contains this work.**
 Baseline-era documents keep their original content and analysis; post-remediation documents state explicitly which
 runs they describe.

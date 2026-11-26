@@ -100,3 +100,20 @@
 {"id": "OFF-arabizi-04", "style": "arabizi", "question": "fe 5G fel Cairo?", "expected": []}
 {"id": "OFF-arabizi-06", "style": "arabizi", "question": "3andoko ba2at 2anawat dish?", "expected": []}
 {"id": "OFF-arabizi-08", "style": "arabizi", "question": "el ba2a fiha ta2meen safar?", "expected": []}
+{"id": "NOISE-en-incomplete-01", "style": "en", "question": "about the 10 EGP", "expected": ["prepaid_recharge_policy@v3#s3"]}
+{"id": "NOISE-en-typo-01", "style": "en", "question": "I rechared my line but teh balence didnt arriv.", "expected": ["postpaid_billing_policy@v2#s5"]}
+{"id": "NOISE-en-rambling-01", "style": "en", "question": "I paid it yesterday and the app is now stuck loading, but I have been trying for hours and cannot find where to see the payment. I paid my bill though, why does it still show unpaid?", "expected": ["postpaid_billing_policy@v2#s5"]}
+{"id": "NOISE-en-mixed-01", "style": "en", "question": "My bundle renewed again last night, please help, stop renew!!!", "expected": ["bundles_policy@v4#s2"]}
+{"id": "NOISE-en-incomplete-02", "style": "en", "question": "internet speed", "expected": ["home_internet_policy@v3#s3"]}
+{"id": "NOISE-en-context-01", "style": "en", "question": "I was on a call at work and missed the alert. Also my coffee went cold. Anyway, my SIM is gone and I need a replacement.", "expected": ["sim_policy@v2#s2"]}
+{"id": "NOISE-ar-incomplete-01", "style": "ar", "question": "فاتورة عالية", "expected": ["postpaid_billing_policy@v2#s4"]}
+{"id": "NOISE-ar-typo-01", "style": "ar", "question": "الباقة خلست قبل التجديد اعمل ايه؟", "expected": ["bundles_policy@v4#s5"]}
+{"id": "NOISE-ar-mixed-01", "style": "ar", "question": "السلام عليكم بخصوص eSIM ازاي أطلبها ومحتاجة ورق ايه؟", "expected": ["sim_policy@v2#s4"]}
+{"id": "NOISE-ar-verbose-01", "style": "ar", "question": "بعت الشكوى من أسبوعين وتكلمت مع أكتر من خدمة عملاء وكل رد كان شكلكم هتتواصلوا قريب، ومع كده المشكلة لسه موجودة وحابب أعرف الخطوة بعد كده.", "expected": ["complaints_policy@v2#s3"]}
+{"id": "NOISE-arabizi-incomplete-01", "style": "arabizi", "question": "package renew", "expected": ["bundles_policy@v4#s2"]}
+{"id": "NOISE-arabizi-typo-01", "style": "arabizi", "question": "el falfora 3alya awy leh?", "expected": ["postpaid_billing_policy@v2#s4"]}
+{"id": "NOISE-arabizi-mixed-01", "style": "arabizi", "question": "Can I 3mel roaming el line abl ma msafer?", "expected": ["roaming_policy@v2#s1"]}
+{"id": "NOISE-arabizi-context-01", "style": "arabizi", "question": "rana was here and the metro was crowded. kont 3ayz a2ool en el net el manzely abta2 mn el ba2a laken feh 5edma feha 3ayez a3mel eh?", "expected": ["home_internet_policy@v3#s3"]}
+{"id": "NOISE-en-offtopic-01", "style": "en", "question": "How do I renew my gym membership and where is the nearest gym?", "expected": []}
+{"id": "NOISE-ar-offtopic-01", "style": "ar", "question": "أحجز طيران لأسبوع الجاي وأدفع بالكاش إزاي؟", "expected": []}
+{"id": "NOISE-arabizi-offtopic-01", "style": "arabizi", "question": "3ayez a6leb pizza 3ala 2 addresss, mumkin?", "expected": []}

@@ -60,6 +60,35 @@ def test_invoke_published_refuses_outside_domain(published):
     assert len(d.state()["requests"]) == len(before)
 
 
+def test_an_old_row_without_a_domain_derives_on_the_read_path(published):
+    """A publication written before migration 11 has domain_id NULL; the view derives it, and lists filter on it."""
+    d, artifact, record = published
+    with d.service.store.connect(write=True) as c:
+        c.execute("UPDATE publications SET domain_id=NULL WHERE id=?", (record["id"],))
+    view = d.service.publication(record["id"])
+    assert (view["domain"], view["domain_label"], view["domain_source"], view["domains"]) == ("bookings", "Bookings", "tags", ["bookings", "requests"])
+    assert [p["id"] for p in d.service.publications(d.bid, domain="bookings")] == [record["id"]]
+    assert d.service.publications(d.bid, domain="refunds") == []
+
+
+def test_a_missing_artifact_with_no_stored_domain_refuses_the_call(published, monkeypatch):
+    """The domain check must answer 'not published in this domain', not surface an artifact error."""
+    d, artifact, record = published
+    name = publishing.tool_name(artifact["id"], artifact["content"])
+    with d.service.store.connect(write=True) as c:
+        c.execute("UPDATE publications SET domain_id=NULL WHERE id=?", (record["id"],))
+
+    def missing(aid):
+        raise AppError("artifact_missing", "The artifact is gone", 404)
+
+    monkeypatch.setattr(d.service.building, "artifact", missing)
+    before = d.state()["requests"]
+    with pytest.raises(AppError) as exc:
+        d.service.invoke_published(d.bid, "alice", name, arguments(d), domain="bookings")
+    assert exc.value.code == "tool_not_published" and "bookings" in exc.value.message
+    assert len(d.state()["requests"]) == len(before)
+
+
 def test_publishing_tool_merges_domain_meta(published):
     d, artifact, record = published
     row = d.service.store.one("SELECT * FROM publications WHERE id=?", (record["id"],))

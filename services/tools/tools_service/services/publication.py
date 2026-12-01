@@ -203,8 +203,9 @@ class Publication:
         if not pub or pub["status"] != "published" or (pub["environment"] == PRODUCTION) != production:
             raise AppError("tool_not_published", "No published tool with this name is available to this server", 404)
         if domain is not None:
-            content = self.building.artifact(pub["artifact_id"])["content"]
-            info = domains.for_publication(self.store, self.building, pub, content=content)
+            # for_publication loads the artifact defensively: a missing or corrupt one leaves the stored
+            # domain in place and never raises out of a label check.
+            info = domains.for_publication(self.store, self.building, pub)
             if not info.matches(domain):
                 raise AppError("tool_not_published", f"{name} is not published in this process's domain ({domain})", 404)
         audit = dict(channel=channel, publication_id=pub["id"], tool_name=name)

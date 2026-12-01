@@ -225,6 +225,54 @@ Declined, with reason:
   keeps the security analysis it needs. Cross-references already point at the concepts document for
   the rationale.
 
+## 8. Design lens (independent, attempt 2)
+
+The design reviewer completed on the second attempt. It read both documents, the five requested
+source files, and the phase-2 code that appeared while it was running. Its findings:
+
+**Blockers it named**
+
+1. **`domain_source` was contradictory.** The implementation returned `stored` for every persisted
+   row, while the tests and the plan's example expect `areas`/`tags`. Fixed in the implementation
+   before this report was filed: when the artifact is available, `for_publication` reports the
+   derivation source and uses `stored` only when the slug is all that can be read back.
+2. **`find_tools` does not return the input schema**, so a planner that finds a cut read tool still
+   cannot build valid `LookUp` arguments. Valid and not yet addressed: the result needs at least the
+   required field names, and the end-to-end test must build arguments from the search result alone.
+3. **The documents' status was stale** ("no code changed") while phase 2 existed in the tree. True
+   at the time of reading; the plan status is updated when phase 2 is committed.
+
+**Should-fix it named, all accepted for the plan text**
+
+- Flag-off prompt is not byte-identical (`tool_search`/`domains` keys are always added), and adding
+  `ToolMenuEntry.domain` does not make `planner.user_prompt` show it.
+- One `AGENT_TOOL_SEARCH` flag spans phases 6 and 7, so flag-on after phase 6 would rank without a
+  search fallback. Either split the flag or document phase 6+7 as one deployable unit.
+- Arabic-only labels collapse to `general` and lose the Unicode label; `for_content` pairs
+  `names[0]` with `slugs[0]` after skipping empty slugs.
+- `search_tools(domain=...)` must be intersected with the process scope (`--domain` wins), and the
+  empty-query enumeration claim needs a cursor or weaker wording.
+- `--domain` reduces payload, not database or artifact work, until the backfill/ SQL fast path.
+- The two scorers have different weights; extract one helper or document and test parity.
+- `domains_of()` returns names only, but the plan claims it shows "three tools".
+- The read-only gate trusts `effect` classification; add a method/effect conservative check and say
+  Code Mode is a guardrail, not a boundary against native calls.
+- A `--domain` typo is indistinguishable from an empty publication set; warn when other domains
+  exist.
+- The flag is global, so per-tenant staging is impossible; state the blast radius as accepted.
+- The primary domain depends on step order; define a stable rule or accept republish relabeling.
+- `find_tools` output can be cut by `MAX_RESULT_SHOWN = 1200`; cap descriptions and signal
+  truncation.
+- `find_tools.query` may persist customer text in `agent_steps` while the gateway refuses to log
+  query text.
+
+**Nits** included the four-switch count, the `publishing.py` line reference (now 293), the
+`test_ranked_shortlist_caps_reads_at_ten` name, the example config missing `--domain`, and a
+redundant "plus meta" in `describe_tool`.
+
+No finding reopens the gateway shape or the trust boundary. The two that must be closed before the
+agent phases are the `find_tools` schema gap and the single-flag rollout.
+
 ## Verdict
 
 The architecture is sound and matches the constraints: one process, derived domains, publication as
@@ -235,6 +283,9 @@ would otherwise be discovered during implementation:
 2. R1 - test the shortlist-cut / search-recover / lookup-succeeds path end to end.
 3. Z1 - decide whether Code Mode ships now at all. If not, the plan loses a third of its surface and
    two phases.
+
+The independent design lens adds two agent-side blockers (see §8): `find_tools` must return enough to
+call the tool, and the flag must not be enabled between phases 6 and 7.
 
 Applying D1-D4, K1-K3, R2-R3 and S1 is a small edit pass over both documents. Nothing here reopens
 the fork answers in the concepts document.
@@ -270,4 +321,190 @@ Not applied, deliberately:
 - Z1 dropping Code Mode: left as open decision 14.9, because it changes the phase list the user
   approves.
 - Z4 phase merging: same reason; the phase list is the user's to approve.
+
+## 9. Codebase-details lens (independent, attempt 2)
+
+The reviewer verified the documents' factual claims against the tree and reported only real
+discrepancies. Its central observation is that phase 2 already exists on disk while both documents
+still say "no code has been changed"; every item below follows from that.
+
+**Blockers**
+
+1. **The status lines are stale.** `mcp-domain-separation-concepts.md:3` and
+   `mcp-domain-separation.md:3-5` say no code has changed, but `domains.py`, migration 11, the
+   `domain_id` insert on both paths, the four `_meta.tools` keys, the filters and the phase-2 tests
+   are all in the working tree.
+2. **Concepts §2.3/§2.5 describe the old world.** They say the `publications` table has no domain
+   column and `_meta.tools` has no domain key. Both now exist. The MCP `--domain` CLI is still
+   phase 4, but the persisted label, the view keys and the `domain=` filters are present.
+3. **The §15.1/§15.2 mixed-source example contradicts the code.** A tool with one saved-area step
+   and one tag-only step reports `domain_source="tags"`, because any tag fallback flips the whole
+   tool; the worked example says `"areas"`, and so does §4.1 step 6. The test
+   `test_only_selected_areas_name_a_tool` asserts `"tags"`.
+
+**Majors**
+
+4. **"Default changes: none" is false for phase 2.** There is no flag: `publication_view` always
+   adds the domain keys, `publishing.tool` always adds them to `_meta.tools`, and both insert paths
+   always write `domain_id`. The invariant needs to be scoped to phases 4-8, or the additivity
+   stated as a default change.
+5. **`publication_domain_missing` was never emitted.** §11 assigns it to phase 2; `domains.py` only
+   emitted merged, derivation-failed and stale. Now fixed in the implementation: `publish` and
+   promotion log the event once per publication that falls back to `general`.
+
+**Nits**
+
+6. §4.8 prescribes passing `spec_id` explicitly on promotion; the code omits it and relies on
+   `content["source"]["spec_id"]`.
+7. §4.1 step 2 omits the `content["source"]["spec_id"]` branch that `_spec_id` checks first.
+8. The `publishing.py:287` reference is stale; `read_only_hint` is at line 293.
+9. §3.1's read-path claim is narrower than the code: `publication_view` now also loads the artifact
+   of disabled rows, and the artifact-load `except` did not cover a corrupt-artifact
+   `JSONDecodeError`. The exception tuple is widened to `ValueError` in the implementation.
+10. §5.2 names `served()` and `call()`; the methods are `ToolCapabilities.list_tools` and
+    `ToolCapabilities.call_tool`.
+11. §4.1's collision rule says "first in area order"; the code uses step order.
+12. §4.2 does not say that `publications(domain=...)` slug-normalizes its input like
+    `DomainInfo.matches` does.
+
+No finding reopens the architecture. Items 1-4, 6-8 and 10-12 are document corrections for the
+planning session; this task is not allowed to edit the two planning documents, so they are recorded
+here for the next planning pass. Items 5 and 9 are code fixes and were applied.
+
+## 10. Zoom-out lens (independent, attempt 2)
+
+The minimalism reviewer argues the middle layer is mostly invented by the plan and should be cut
+back hard. Its blocker is the same stale-status problem the codebase lens found: the plan describes
+phase 2 as future work while it is in the tree, so phase 2 could be built twice.
+
+**Its verdicts**
+
+- **Persisted `domain_id` plus migration and index: delete.** It argues label stability is the only
+  remaining benefit and the artifact is already loaded on every list, so read-time derivation costs
+  nothing. The user already decided this in §14.1 (persist one primary `domain_id`), so the
+  decision stands; the reviewer's cost list (nullable read path, backfill, stale warning) is the
+  accepted price of that choice.
+- **`domains.py` surface: trim.** Keep one derivation function; drop `all`/`matches`/memo/backfill/CLI
+  until a consumer exists. Partly in conflict with §14.1 and the `--domain` filter; the surface stays,
+  but the observation is fair that nothing today consumes `backfill` except its tests.
+- **Gateway, `--domain`, Code Mode: defer.** Aligns with §14.9 (Code Mode ships last, client-gated)
+  and with the user's decision that phases 4 and 5 wait for a real client. The gateway extraction is
+  also deferred by that decision.
+- **Ranked shortlist, `FindTools`, `AGENT_TOOL_SEARCH`: delete.** Its strongest argument is that the
+  current shortlist hides only writes, which are already unreachable by `look_up`, so the read cap
+  creates the loss that search then recovers. That is a design question for §14.2/§14.6, not a
+  factual error; it stays open.
+- **Four `_meta.tools` keys: trim to one.** `domain` suffices today; `domain_label`,
+  `domain_source` and `domains` have no current consumer. Recorded as a proportionality note.
+- **Duplication it names:** two rankers with different weights, a third `title()` implementation in
+  `publishing.tool`, a new tokenizer next to `understanding.text.normalize`, `tools.domains.example.json`
+  near-copying `tools.example.json`, and `--code-mode` versus `TOOLS_MCP_CODE_MODE`. All are real
+  duplication risks; the two rankers and the duplicated title helper are the ones to fix when the
+  corresponding phase lands.
+
+**Disposition:** no document edit from this task. The reviewer's "delete persisted `domain_id`" and
+"delete the ranked shortlist" recommendations are design positions already settled or still open in
+§14, not mistakes in the plan, and this task may not edit the planning documents. Its stale-status
+blocker duplicates §9 item 1 and is fixed by the next planning pass.
+
+## 11. Comprehension lens (independent, attempt 2)
+
+The clarity reviewer read both documents in full plus the source anchors. Its verdict: not yet
+answerable by a fresh engineer, though the reasoning and the security story hold. It names three
+blockers, all of which are the same staleness and scope problems the other lenses found, and a long
+list of divergences that would make two implementers build different things.
+
+**Blockers**
+
+1. **Both status lines are false** and the phase list presents completed phase-2 work as future work
+   (identical to §9 item 1 and §10's blocker).
+2. **Code Mode is both the deliverable and deferred.** §14.9 keeps phases 4-5 out of the delivered
+   set, while §12 phase 5, §10.1 rollout step 5 and §13 criteria 5-6 still require it. One
+   implementer builds it, another skips it, both citing the plan.
+3. **§14's gate contradicts its status line.** The preamble says a phase must not start while its
+   decision is unanswered; the status line says 14.2-14.6 defaults are in force. Phase 2's owning
+   decisions (14.2, 14.6) are open, and phase 2 is built.
+
+**Majors it names**
+
+- The plan is not reviewable on its own: it has no glossary, while concepts defines `publication`,
+  `area`, `intent`, `move`, `shortlist` late or not at all. `intent`, `move` and `publication view`
+  are load-bearing and undefined in both.
+- `domain_source="stored"` means two different things (concepts §6.2 vs plan §2.4/§4.1); the
+  implementation follows the plan.
+- `spec_areas.selected` restricts derivation in the plan but is omitted from the concepts algorithm.
+- Slug-collision ordering is "area order" in one sentence and "step order" in another; the code uses
+  step order.
+- The plan's prohibitions (legacy copy, untracked artifacts, delivered ZIPs) live only in the header
+  paragraph, not in §1.2, the phases or §13.10; the ZIPs are not under version control, so the
+  prohibition has no identifiable target.
+- Acceptance criteria assume fixtures that do not exist (a 30-tool, 3-domain stdio fixture; an
+  11+ tool tenant), and criterion 8 ("the menu is exactly 10") contradicts §5.4's overflow rule.
+- `find_tools` results still lack enough to build a valid `LookUp`, which criterion 8 requires
+  (same as §8 blocker 2).
+- Phase 6/7 flag safety is still unresolved (same as §8).
+- The concepts mitigation "persist the label" contradicts the plan's "label computed, not
+  persisted".
+- Minor numbering/reference defects: the `publishing.py:287` reference (now 293), duplicate "5." in
+  plan §4.5, §4.7/§5.8 numbering in concepts, the review table saying "A-F" when the document has
+  A-G, a trailing comma in the §11 observability row, and `publication_domain_merged` missing from
+  that table.
+
+**Disposition:** no document edit from this task. Every blocker and major is a planning-document
+correction, and this task is forbidden to edit those two files; they are recorded for the next
+planning pass. Nothing here contradicts the direction already decided (14.1 persist one primary
+`domain_id`, 14.9 Code Mode last). The two code-relevant items — the stale line reference and the
+collision rule — need only documentation alignment, because the implementation already follows the
+stricter reading.
+
+## 12. Implementation-readiness lens (independent, attempt 3)
+
+The readiness reviewer read the plan, the named code and the tests. Verdict: the design is sound but
+the plan is not implementation-ready as written. It ranks two blockers and eleven majors.
+
+**Blockers**
+
+1. **The baseline is false; phase 2 already shipped.** Same finding as §9/§10/§11, now with the phase
+   file list, the §8.3 "add one assertion" instruction and the stale `main(argv=None)` claim called
+   out. The fix is a phase-2 evidence block and a re-baseline of phases 3-8.
+2. **Phase 2 started while 14.2 and 14.6 were open**, contradicting §14's own gate. Either record
+   those decisions or state that the gate post-dates phase 2.
+
+**Majors**
+
+- 14.9 (Code Mode deferred) contradicts §13 items 5-6, §10.1 and phase 8, so the active deliverable
+  can never satisfy acceptance.
+- `tool_search` is wired into the wrong object: `Deps` is built in `Orchestrator.__init__`
+  (`turn/handler.py:118`), not `build_container`; tests construct `Orchestrator` directly.
+- Code Mode's `channel="mcp_code_mode"` is never stated as a call-site requirement, and there is no
+  test that reads the audit row.
+- `tool_not_published` must produce `MCPError` on the native path and a rejected envelope on the
+  meta-tool path; the plan does not say how the gateway distinguishes them.
+- Required fixtures do not exist: no 30-tool/3-domain stdio fixture, and no tenant has 11+ reads
+  (the largest allowed set is 10, so `_shortlist`'s `>SHORTLIST_OVER` branch is never exercised).
+- The phase-2 test tables name tests that do not exist, and old-row derivation is tested only
+  through `for_publication`, not through `publication_view`/`published_tools`.
+- The backfill CLI sits in phase 8 but §9.1 tells the operator to run it before phases 4-5; §9.3
+  promises a "forced recompute" the function does not have.
+- "Behaves exactly as `c1fb4d5`" has no golden baseline, and the stdio test already asserts the new
+  meta keys.
+- Phase 7's `FindTools`/`FocusDomain` integration is underspecified: `_tools(ctx)`, the listing
+  source, the `AgentView.domains` type, and the two exit-condition tests.
+- **`invoke_published` loads the artifact unguarded when `domain` is set**, so a missing artifact
+  raises instead of returning `tool_not_published` or a fallback label — the opposite of §4.1's
+  "a read path must never raise because a label is unavailable". Fixed in the implementation:
+  the load is wrapped and a test covers a missing artifact with `domain` set.
+- Rollback with the column present is asserted in prose but not tested; a backfill write is
+  indistinguishable from a normal publication, so "rollback of the backfill" is not possible.
+
+**Nits:** the §15.1 mixed-source example again says `areas` where the code and tests say `tags`;
+`ToolSpec(name=..., capability=...)` in §8.5 does not validate without `operation_kind`; the
+`served()`/`call()` anchors; `fake_tools_mcp.py` needs no handler change for domain metadata; and
+`test_mcp_stdio.py`'s module-local `desk`/`session`/`free_port` helpers must move to
+`tests/helpers/` before a second stdio test file can reuse them.
+
+**Disposition:** no document edit from this task. The one code defect — the unguarded artifact load
+in `invoke_published` — was fixed and tested. The missing old-row read-path test was added, because
+it covers the behavior phase 2 claims. Everything else is a planning-document correction queued for
+the next planning pass.
 

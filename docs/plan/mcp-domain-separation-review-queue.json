@@ -1,0 +1,65 @@
+{
+  "note": "Progress for the six independent EGM review lenses. The planning session already ran all six itself; findings are in mcp-domain-separation-review.md. These entries are for independent confirmation by the reviewer sub-agents when the provider quota allows, resuming from the first lens whose status is not 'done'.",
+  "documents": [
+    "Docs/plan/mcp-domain-separation-concepts.md",
+    "Docs/plan/mcp-domain-separation.md"
+  ],
+  "report_file": "Docs/plan/mcp-domain-separation-review.md",
+  "updated_at": "2026-12-01T18:55:00+02:00",
+  "lenses": [
+    {
+      "id": "design",
+      "agent": "egm-design",
+      "status": "done",
+      "attempts": 2,
+      "last_error": null,
+      "report": "Docs/plan/mcp-domain-separation-review.md section 8 (3 blockers, 13 should-fix, 5 nits)",
+      "prompt": "Review Docs/plan/mcp-domain-separation-concepts.md and Docs/plan/mcp-domain-separation.md in D:\\Ticket-Easy\\Ticket-Easy. Lens: challenge design decisions, trade-offs, and unstated assumptions. Focus on the gateway-plus-in-process-domain-modules shape, the domain derivation rule (first OpenAPI tag, else first path literal), the two differently-named search mechanisms (gateway meta-tool `search_tools` vs agent move `find_tools`), ranked shortlisting that can drop read tools and whether the find-tools fallback is enough, and any security or operability assumption doing too much work. Read services/tools/tools_service/mcp_server.py, services/tools/tools_service/services/publication.py, services/tools/tools_service/publishing.py, services/tools/tools_service/areas.py, and services/agent/src/agent_service/agent/reads.py to check claims. Return findings with severity (blocker / should-fix / consider / nit), location, why it matters, and a concrete suggestion. Do not edit files."
+    },
+    {
+      "id": "codebase-details",
+      "agent": "egm-codebase-details",
+      "status": "done",
+      "attempts": 2,
+      "last_error": null,
+      "report": "Docs/plan/mcp-domain-separation-review.md section 9 (3 blockers, 2 majors, 7 nits)",
+      "prompt": "Verify the factual claims in Docs/plan/mcp-domain-separation-concepts.md and Docs/plan/mcp-domain-separation.md against the real code in D:\\Ticket-Easy\\Ticket-Easy. Check: areas.py (group_key, label, assignments, base_groups, from_groups); services/discovery.py (spec_areas shape, selected, included_ids); persistence/migrations/versions.py (does the list end at 10); services/publication.py (publication_view, publish, published_tools, invoke_published, check_publication signatures; whether check_publication returns artifact content; whether Store.all/one return dicts); publishing.py (tool() and _meta.tools); services/promotion.py (the production INSERT and spec_id reachability); mcp_server.py (build_server, argparse flags, Service construction); adapters/tools_catalog.py (ResolvedTool, _spec, _resolve, _meta); agent/reads.py (SHORTLIST_OVER, _shortlist, build_view, look_up); agent/loop.py (check_move, _fingerprint, _work); domain/agent.py (AnyMove, LookUp, ToolMenuEntry, AgentView); tests/test_authorization_matrix.py and Docs/reports/security_v5/authorization_matrix.md (the ROWS contract); tests/unit/test_docker_files.py and the root .env.example; services/agent/config/tools.example.json. Report only real discrepancies with file, the plan's claim, actual behavior, and the correction. Flag anything the plan would break that it does not mention. Do not edit files."
+    },
+    {
+      "id": "zoom-out",
+      "agent": "egm-zoom-out",
+      "status": "done",
+      "attempts": 2,
+      "last_error": null,
+      "report": "Docs/plan/mcp-domain-separation-review.md section 10 (1 blocker, delete/defer recommendations)",
+      "prompt": "Review Docs/plan/mcp-domain-separation-concepts.md and Docs/plan/mcp-domain-separation.md in D:\\Ticket-Easy\\Ticket-Easy for simplicity, minimalism, YAGNI, and reuse. Ask which parts exist only because the plan invents them; which of the migration, domains.py, gateway, --domain, --code-mode with three meta-tools, four new _meta.tools keys, ranked shortlist, new agent move, new prompt bullet, new flag, API query param, and UI badge are load-bearing versus speculative; whether persisted domain_id earns its complexity; whether Code Mode is justified when the plan says the consumer does not exist; whether the ranked shortlist is justified when the current shortlist keeps every read; what the smallest version satisfying the objectives in section 1 would be; and where the plan duplicates existing code or concepts. Return keep / defer / delete with rationale and the smallest alternative. Do not edit files."
+    },
+    {
+      "id": "comprehension",
+      "agent": "egm-comprehension",
+      "status": "done",
+      "attempts": 2,
+      "last_error": null,
+      "report": "Docs/plan/mcp-domain-separation-review.md section 11 (3 blockers, 10 majors, 5 minors)",
+      "prompt": "Review Docs/plan/mcp-domain-separation-concepts.md and Docs/plan/mcp-domain-separation.md in D:\\Ticket-Easy\\Ticket-Easy for clarity and answerability by a fresh engineer or AI agent who has never seen the repository. Check whether the reader can tell what is built, why, and in what order without reading code; whether the two documents' roles are clear and they do not contradict each other; whether terms are defined before use (domain, gateway, Code Mode, shortlist, publication, publication view, area, intent, move, tool catalog, meta-tool, flag, domain scope); whether the section 14 open decisions are answerable as questions with defaults; whether the plan says what must NOT be done (excluded legacy copy, untracked artifacts, delivered ZIPs); whether any cross-reference or numbering is wrong; and whether two implementers would build different things. Return concrete clarity defects with location and fix, plus a verdict. Do not edit files."
+    },
+    {
+      "id": "implementation-readiness",
+      "agent": "egm-implementation-readiness",
+      "status": "done",
+      "attempts": 3,
+      "last_error": null,
+      "report": "Docs/plan/mcp-domain-separation-review.md section 12 (2 blockers, 11 majors, 5 nits)",
+      "prompt": "Review Docs/plan/mcp-domain-separation.md in D:\\Ticket-Easy\\Ticket-Easy for buildability, testability, and completeness. Check: is each phase independently shippable and reversible; is the migration complete (column, index, backfill, downgrade, old rows, code rollback with migration applied); are the function signatures sufficient; are the tests in section 8 specific enough given services/tools/tests/helpers/ and services/agent/tests/; what important test is missing; does services/agent/tests/fake_tools_mcp.py need changes; are the compatibility guarantees verifiable; are the acceptance criteria measurable; are there ordering hazards; is the rollback realistic. Return readiness gaps ranked by likelihood of blocking implementation, each with location and the concrete addition needed. Do not edit files."
+    },
+    {
+      "id": "structural",
+      "agent": "egm-structural",
+      "status": "done",
+      "attempts": 2,
+      "last_error": null,
+      "report": "Docs/plan/mcp-domain-separation-review.md section 7 (six blockers and majors applied; four findings declined with reasons)",
+      "prompt": "Review the structure and completeness of Docs/plan/mcp-domain-separation-concepts.md and Docs/plan/mcp-domain-separation.md in D:\\Ticket-Easy\\Ticket-Easy. Check decision-record completeness (context, problem, options, decision, consequences, risks, open questions); implementation-plan completeness (goals/non-goals, invariants, data model/migration, file-by-file changes, tests, security, rollout, rollback, observability, phasing, acceptance criteria, open decisions); section ordering; whether anything is in the wrong document; duplication that will drift; heading, numbering, table, and code-fence consistency; proportionality of length; and whether the review-status section is honest. Return structural defects with location and fix, plus a verdict. Do not edit files."
+    }
+  ]
+}

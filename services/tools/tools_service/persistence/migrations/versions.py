@@ -51,6 +51,13 @@ def columns(*pairs):
     return apply
 
 
+def publication_domains(conn):
+    existing = {row[1] for row in conn.execute("PRAGMA table_info(publications)")}
+    if "domain_id" not in existing:
+        conn.execute("ALTER TABLE publications ADD COLUMN domain_id TEXT")
+    conn.execute("CREATE INDEX IF NOT EXISTS publications_domain ON publications(business_id, domain_id, status)")
+
+
 MIGRATIONS = (
     (1, "baseline", script(BASELINE)),
     (2, "run_and_execution_owner", columns(("runs", "owner"), ("executions", "owner"))),
@@ -64,4 +71,5 @@ CREATE TABLE policy_test_runs(id TEXT PRIMARY KEY, artifact_id TEXT NOT NULL REF
     (8, "business_settings", script("CREATE TABLE business_settings(business_id TEXT PRIMARY KEY REFERENCES businesses(id), auto_publish_sandbox INTEGER NOT NULL DEFAULT 0, updated_by TEXT NOT NULL, updated_at TEXT NOT NULL)")),
     (9, "promotions", script("CREATE TABLE promotions(id TEXT PRIMARY KEY, business_id TEXT NOT NULL REFERENCES businesses(id), source_artifact_id TEXT NOT NULL, production_artifact_id TEXT, production_connector_id TEXT NOT NULL, publication_id TEXT, actor TEXT NOT NULL, note TEXT NOT NULL, rollback_contact TEXT NOT NULL, checklist TEXT NOT NULL, idempotency TEXT NOT NULL, source_sha256 TEXT NOT NULL, production_sha256 TEXT, status TEXT NOT NULL, created_at TEXT NOT NULL, rolled_back_by TEXT, rolled_back_at TEXT, rollback_note TEXT)")),
     (10, "tool_batches", script("CREATE TABLE tool_batches(id TEXT PRIMARY KEY, business_id TEXT NOT NULL REFERENCES businesses(id), spec_id TEXT NOT NULL REFERENCES specifications(id), content TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)")),
+    (11, "publication_domains", publication_domains),
 )

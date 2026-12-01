@@ -266,7 +266,7 @@ def tool_schemas(content):
     return schemas
 
 
-def tool(pub, content):
+def tool(pub, content, domain=None):
     writes = [f'{s["method"]} {s["path"]}' for s in content["steps"] if s["effect"] == "write"]
     live = pub["environment"] == "live_demo"
     production = pub["environment"] == "production"
@@ -284,6 +284,12 @@ def tool(pub, content):
                 production_ready=production, activated=production)  # true only for a promoted production publication
     if live or production:
         meta["api_host"] = api_host(content)
+    info = domain or {}
+    label = info.get("domain") or pub.get("domain_id") or "general"
+    meta.update(domain=label,
+                domain_label=info.get("label") or label.replace("-", " ").title(),
+                domain_source=info.get("source") or "fallback",
+                domains=list(info.get("all") or [label]))
     return dict(name=pub["tool_name"], title=content["name"], description=description, **tool_schemas(content), annotations=dict(read_only_hint=not writes),
                 meta={"tools": meta})
 

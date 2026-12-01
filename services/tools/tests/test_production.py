@@ -97,6 +97,8 @@ def test_promotion_runs_a_checklist_and_production_is_true_only_after_it(prod):
     pub = d.service.publication(promo["publication_id"])
     assert pub["environment"] == "production" and pub["production_ready"] is True and pub["production_activation"] is True
     assert pub["production_assessment"] == "passed" and pub["execution_enabled"] and pub["promotion_id"] == promo["id"]
+    assert pub["domain"] and pub["domain_source"] in ("areas", "tags", "fallback", "stored")
+    assert d.service.store.one("SELECT domain_id FROM publications WHERE id=?", (promo["publication_id"],))["domain_id"] == pub["domain"]
     # the sandbox publication of the source stays a sandbox one, production false
     sandbox = next(p for p in d.service.publications(d.business) if p["environment"] == "sandbox")
     assert sandbox["production_ready"] is False

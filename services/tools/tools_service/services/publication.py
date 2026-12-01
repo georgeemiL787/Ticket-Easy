@@ -6,6 +6,7 @@ from ..connectors import LIVE_DEMO, PRODUCTION
 from ..executor import artifact_environment, destination, load_connectors
 from .. import promotions as promotion_rules
 from .. import publishing
+from .. import domains
 from ..persistence.repositories import promotions as promotions_repo, publications as publications_repo
 
 
@@ -30,23 +31,29 @@ class Publication:
         row = dict(row, evidence=json.loads(row["evidence"]), production_activation=False, production_ready=False,
                    production_assessment="not_assessed")
         promo = promotions_repo.for_publication(self.store, row["id"]) if row["environment"] == PRODUCTION else None
-        problem = None
+        problem, art = None, None
         if row["status"] == "published":
             try:
-                self.check_publication(row)
+                art = self.check_publication(row)
             except AppError as exc:
                 problem = dict(code=exc.code, message=exc.message)
         row["effective_status"] = row["status"] if not problem else "blocked"
         row["problem"] = problem
         row["execution_enabled"] = row["status"] == "published" and problem is None
+        info = domains.for_publication(self.store, self.building, row, content=art["content"] if art else None)
+        row.update(domain=info.primary, domain_label=info.label, domain_source=info.source, domains=list(info.all))
         if promo:  # production is true only for a promoted publication whose promotion is active and whose re-checks hold
             row.update(promotion_id=promo["id"], production_activation=promo["status"] == "active" and row["execution_enabled"],
                        production_ready=promo["status"] == "active" and row["execution_enabled"],
                        production_assessment="passed" if promo["status"] == "active" else "rolled_back")
         return row
 
-    def publications(self, business_id=None, artifact_id=None):
-        return [self.publication_view(r) for r in publications_repo.listing(self.store, business_id, artifact_id)]
+    def publications(self, business_id=None, artifact_id=None, domain=None):
+        rows = [self.publication_view(r) for r in publications_repo.listing(self.store, business_id, artifact_id)]
+        if domain is not None:
+            wanted = domains.slug(domain)
+            rows = [r for r in rows if wanted and wanted in r["domains"]]
+        return rows
 
     def artifact_guidance(self, aid):
         """Ordered, actionable next steps for this artifact, plus any reason it can never run."""
@@ -100,14 +107,17 @@ class Publication:
             raise AppError("publication_not_allowed", "This artifact cannot be published: " + "; ".join(problems), 409, {"problems": problems})
         c = a["content"]
         enforcement = c["enforcement_config"] or {}
+        info = domains.for_content(self.store, c)
         with self.store.connect(write=True) as conn:
             active = conn.execute("SELECT id FROM publications WHERE artifact_id=? AND status='published'", (aid,)).fetchone()
             pub_id = active["id"] if active else uid()
             if not active:
-                conn.execute("INSERT INTO publications(id,artifact_id,proposal_id,version,business_id,artifact_sha256,decision_id,enforcement_config_id,enforcement_sha256,evidence,environment,tool_name,note,publisher,published_at,status) "
-                             "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'published')",
+                conn.execute("INSERT INTO publications(id,artifact_id,proposal_id,version,business_id,artifact_sha256,decision_id,enforcement_config_id,enforcement_sha256,evidence,environment,tool_name,note,publisher,published_at,domain_id,status) "
+                             "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'published')",
                              (pub_id, aid, a["proposal_id"], a["version"], c["proposal"]["business_id"], a["sha256"], c["proposal"]["decision_id"], enforcement.get("id"),
-                              enforcement.get("sha256"), dump(evidence), submission.environment, publishing.tool_name(aid, c), submission.note.strip(), self.settings.dev_reviewer_id, now()))
+                              enforcement.get("sha256"), dump(evidence), submission.environment, publishing.tool_name(aid, c), submission.note.strip(), self.settings.dev_reviewer_id, now(), info.primary))
+        if info.primary == domains.FALLBACK_DOMAIN:
+            domains.log_missing(pub_id, c["proposal"]["business_id"], aid)
         return self.publication(pub_id)
 
     def disable_publication(self, pub_id, submission):
@@ -165,10 +175,11 @@ class Publication:
             raise AppError("publication_evidence", "Sandbox test evidence for this artifact no longer holds: " + "; ".join(problems), 409)
         return a
 
-    def published_tools(self, business_id, identity, production=False):
+    def published_tools(self, business_id, identity, production=False, domain=None):
         """MCP tool definitions for publications that are valid right now. A normal server lists the sandbox and Live Demo tools its
         identity can use; a production server (started with --context-from-client) lists only production tools."""
         tools = []
+        memo = {}
         for row in publications_repo.published(self.store, business_id):
             if (row["environment"] == PRODUCTION) != production:
                 continue
@@ -177,17 +188,26 @@ class Publication:
             except AppError:
                 continue
             if production or identity in ((load_connectors(self.settings).get(c["connector"]["id"]) or {}).get("identities") or {}):
-                tools.append(publishing.tool(row, c))
+                info = domains.for_publication(self.store, self.building, row, content=c, memo=memo)
+                if domain is not None and not info.matches(domain):
+                    continue
+                tools.append(publishing.tool(row, c, domain=info.meta()))
         return tools
 
-    def invoke_published(self, business_id, identity, name, arguments, context=None, idempotency_key=None, production=False):
+    def invoke_published(self, business_id, identity, name, arguments, context=None, idempotency_key=None, production=False,
+                         domain=None, channel="mcp_stdio"):
         """One MCP tool call through the existing executor. A sandbox or Live Demo identity comes from the server process, never
         from arguments. A production call (production server only) carries the verified customer's trusted `context` and an
         optional `idempotency_key` from the calling server, never from arguments; the server's service credential is used."""
         pub = publications_repo.latest_for_tool(self.store, name, business_id)
         if not pub or pub["status"] != "published" or (pub["environment"] == PRODUCTION) != production:
             raise AppError("tool_not_published", "No published tool with this name is available to this server", 404)
-        audit = dict(channel="mcp_stdio", publication_id=pub["id"], tool_name=name)
+        if domain is not None:
+            content = self.building.artifact(pub["artifact_id"])["content"]
+            info = domains.for_publication(self.store, self.building, pub, content=content)
+            if not info.matches(domain):
+                raise AppError("tool_not_published", f"{name} is not published in this process's domain ({domain})", 404)
+        audit = dict(channel=channel, publication_id=pub["id"], tool_name=name)
         if production:
             promo = promotions_repo.for_publication(self.store, pub["id"])
             audit["idempotency_steps"] = {s: h for s, h in json.loads(promo["idempotency"])["plan"].items() if h} if promo else {}

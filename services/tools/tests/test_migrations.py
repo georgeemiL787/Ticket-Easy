@@ -65,6 +65,8 @@ def test_fresh_database_gets_every_table_column_and_records_all_migrations(tmp_p
     assert {"gap_dismissals", "question_supersessions", "requirements", "artifacts", "executions", "sandbox_tests", "publications", "schema_version", "schema_migrations"} <= set(columns)
     assert "owner" in [c[1] for c in columns["runs"]] and "owner" in [c[1] for c in columns["executions"]]
     assert {"scenario", "record_owner", "selector_sha256"} <= {c[1] for c in columns["sandbox_tests"]}
+    assert "domain_id" in [c[1] for c in columns["publications"]]
+    assert sqlite3.connect(db).execute("SELECT name FROM sqlite_master WHERE type='index' AND name='publications_domain'").fetchone() is not None
     assert [(m["version"], m["name"]) for m in store.migrations()] == [(m[0], m[1]) for m in MIGRATIONS]
     assert [r[0] for r in sqlite3.connect(db).execute("SELECT version FROM schema_version ORDER BY version")] == [1, 2]
 
@@ -91,6 +93,24 @@ def test_earlier_schemas_upgrade_to_the_fresh_schema_without_data_loss(tmp_path,
         assert store.one("SELECT * FROM executions WHERE id='e1'")["status"] == "succeeded"
         t = store.one("SELECT * FROM sandbox_tests WHERE id='t1'")
         assert (t["scenario"], t["record_owner"], t["selector_sha256"]) == ("sc", "alice", None)
+
+
+def test_migration_11_upgrades_a_version_10_database(tmp_path):
+    db = str(tmp_path / "v10.sqlite3")
+    conn = sqlite3.connect(db, isolation_level=None)
+    migrate(conn, MIGRATIONS[:10])
+    assert "domain_id" not in [r[1] for r in conn.execute("PRAGMA table_info(publications)")]
+    conn.execute("INSERT INTO businesses VALUES('b1','Shop','A shop','2025-01-01')")
+    conn.execute("INSERT INTO decisions(id,proposal_id,version,action,reason,reviewer,idempotency_key,request_hash,snapshot,created_at) VALUES('d1','p1',1,'approve','r','o','k','h','{}','2025-01-01')")
+    conn.execute("INSERT INTO artifacts(id,proposal_id,version,decision_id,sha256,content,created_at) VALUES('a1','p1',1,'d1','s','{}','2025-01-01')")
+    conn.execute("INSERT INTO publications(id,artifact_id,proposal_id,version,business_id,artifact_sha256,decision_id,evidence,environment,tool_name,note,publisher,published_at,status) VALUES('pub1','a1','p1',1,'b1','s','d1','{}','sandbox','t','n','o','2025-01-01','published')")
+    conn.close()
+    store = Store(db)
+    columns = [r[1] for r in sqlite3.connect(db).execute("PRAGMA table_info(publications)")]
+    assert "domain_id" in columns
+    assert sqlite3.connect(db).execute("SELECT name FROM sqlite_master WHERE type='index' AND name='publications_domain'").fetchone() is not None
+    assert store.one("SELECT domain_id FROM publications WHERE id='pub1'")["domain_id"] is None
+    assert [m["version"] for m in store.migrations()][-1] == 11
 
 
 def test_reopening_is_idempotent(tmp_path):

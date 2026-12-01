@@ -9,6 +9,7 @@ import json
 from datetime import datetime, timedelta, timezone
 
 from .. import autotest as plans
+from .. import domains
 from .. import promotions as rules
 from .. import publishing
 from ..config import AppError
@@ -133,16 +134,19 @@ class Promotion:
             if passed:
                 pc = prod["content"]
                 enforcement = pc["enforcement_config"] or {}
+                info = domains.for_content(self.store, pc)
                 active = c.execute("SELECT id FROM publications WHERE artifact_id=? AND status='published'", (prod["id"],)).fetchone()
                 pub_id = active["id"] if active else uid()
                 row["publication_id"] = pub_id
                 if not active:
-                    c.execute("INSERT INTO publications(id,artifact_id,proposal_id,version,business_id,artifact_sha256,decision_id,enforcement_config_id,enforcement_sha256,evidence,environment,tool_name,note,publisher,published_at,status) "
-                              "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'published')",
+                    c.execute("INSERT INTO publications(id,artifact_id,proposal_id,version,business_id,artifact_sha256,decision_id,enforcement_config_id,enforcement_sha256,evidence,environment,tool_name,note,publisher,published_at,domain_id,status) "
+                              "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'published')",
                               (pub_id, prod["id"], prod["proposal_id"], prod["version"], business_id, prod["sha256"], pc["proposal"]["decision_id"], enforcement.get("id"),
                                enforcement.get("sha256"), dump(dict(promotion_id=pid_new, source_artifact_id=source_aid, checklist={k: v["ok"] for k, v in ordered.items()},
                                                                    required=evidence["required"], test_ids=evidence["test_ids"])),
-                               "production", publishing.tool_name(prod["id"], pc), note.strip(), actor.strip(), now()))
+                               "production", publishing.tool_name(prod["id"], pc), note.strip(), actor.strip(), now(), info.primary))
+                if info.primary == domains.FALLBACK_DOMAIN:
+                    domains.log_missing(pub_id, business_id, prod["id"])
             c.execute("INSERT INTO promotions(id,business_id,source_artifact_id,production_artifact_id,production_connector_id,publication_id,actor,note,rollback_contact,checklist,idempotency,source_sha256,production_sha256,status,created_at) "
                       "VALUES(:id,:business_id,:source_artifact_id,:production_artifact_id,:production_connector_id,:publication_id,:actor,:note,:rollback_contact,:checklist,:idempotency,:source_sha256,:production_sha256,:status,:created_at)", row)
         if not passed:

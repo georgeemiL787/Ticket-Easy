@@ -192,15 +192,16 @@ class Service:
 
     def publication(self, pub_id): return self.publishing.publication(pub_id)
     def publication_view(self, row): return self.publishing.publication_view(row)
-    def publications(self, business_id=None, artifact_id=None): return self.publishing.publications(business_id, artifact_id)
+    def publications(self, business_id=None, artifact_id=None, domain=None): return self.publishing.publications(business_id, artifact_id, domain)
     def publication_problems(self, aid): return self.publishing.publication_problems(aid)
     def artifact_guidance(self, aid): return self.publishing.artifact_guidance(aid)
     def publish(self, aid, submission): return self.publishing.publish(aid, submission)
     def disable_publication(self, pub_id, submission): return self.publishing.disable_publication(pub_id, submission)
     def check_publication(self, pub): return self.publishing.check_publication(pub)
-    def published_tools(self, business_id, identity, production=False): return self.publishing.published_tools(business_id, identity, production)
-    def invoke_published(self, business_id, identity, name, arguments, context=None, idempotency_key=None, production=False):
-        return self.publishing.invoke_published(business_id, identity, name, arguments, context, idempotency_key, production)
+    def published_tools(self, business_id, identity, production=False, domain=None): return self.publishing.published_tools(business_id, identity, production, domain)
+    def invoke_published(self, business_id, identity, name, arguments, context=None, idempotency_key=None, production=False, domain=None,
+                         channel="mcp_stdio"):
+        return self.publishing.invoke_published(business_id, identity, name, arguments, context, idempotency_key, production, domain, channel)
 
     def promote(self, aid, connector_id, actor, note, rollback_contact, accept_no_idempotency=False):
         return self.promotion_service.promote(aid, connector_id, actor, note, rollback_contact, accept_no_idempotency)

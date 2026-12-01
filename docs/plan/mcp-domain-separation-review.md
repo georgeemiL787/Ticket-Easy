@@ -508,3 +508,24 @@ in `invoke_published` — was fixed and tested. The missing old-row read-path te
 it covers the behavior phase 2 claims. Everything else is a planning-document correction queued for
 the next planning pass.
 
+---
+
+## 13. Planning pass (2026-12-01)
+
+The planning-document corrections queued by §8-§12 are applied. What changed:
+
+| Finding | Resolution |
+|---|---|
+| Stale "no code has been changed" status lines | Both documents now carry a built-state line; the plan has a phase table with evidence (`3a769be`, `3fe870a`, `fb8959c`). |
+| §14.9 vs §13/§10.1/phase 8 contradiction | §13 splits active (2, 3, 6, 7, 8) from deferred (4, 5); §10.1 marks 4/5 deferred; phase 8's `--domain` example is conditional. |
+| 14.2 and 14.6 unrecorded | Both are `DECIDED 2026-12-01` as implemented by phase 2; §14's status line and concepts §9 updated. |
+| `domain_source` mixed-source example | §15.1 and §4.1 step 7 now say `tags` as soon as any step falls back; concepts §6.2 repeated. |
+| `publishing.py:293` reference | Removed; the text names the `read_only_hint`/`annotations` expression instead. |
+| Phase-2 test names | §8.1/§8.2 list the tests that exist (old-row read path, missing artifact, Arabic label, selected areas, pairing, `matches`, corrupt artifact, event payload). |
+| Backfill CLI ordering | §4.3 and §9.1 mark the CLI as phase 8 and conditional on phase 4; phase 2 ships the function only. |
+| Missing 30-tool / 11-read fixtures | §8.4 gives the fixture recipe and states the expected counts explicitly. |
+| `Orchestrator`/`Deps` wiring | §5.7 says `Orchestrator.__init__(tool_search=...)` feeds the `Deps` built in `turn/handler.py`, and `build_container` passes the setting. |
+| `mcp_code_mode` call site | §4.4 says `invoke_tool` calls `invoke_published(..., channel="mcp_code_mode")`; native calls keep `mcp_stdio`. |
+| Native vs meta `tool_not_published` shapes | §4.4 and §6.4/§13 state the native call is an `MCPError` and a meta-tool returns a rejected envelope. |
+| Prompt byte-identity | §5.6 adds `tool_search`/`domains`/per-entry `domain` only when the flag is on, with a byte-identity test. |
+

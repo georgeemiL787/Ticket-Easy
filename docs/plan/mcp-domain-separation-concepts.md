@@ -1,6 +1,7 @@
 # Concepts: domain-aware MCP servers behind a gateway
 
-Status: concepts and decisions only (2026-12-01). No code has been changed.
+Status: concepts and decisions (2026-12-01). Phase 2 (domain derivation and persistence) is built;
+phase 3 is next, and phases 4-5 are deferred by plan §14.9. Phases 6-8 are not started.
 Companion plan: `Docs/plan/mcp-domain-separation.md`.
 Scope: the tools service MCP surface (`services/tools`), its consumer in the agent
 (`services/agent`), and the configuration that connects them.
@@ -102,8 +103,11 @@ returns `{"areas": [...], "included_ids": [...]}`; a non-empty `selected` (a JSO
 restricts `included_ids`.
 
 So the information needed for a domain already exists. What is missing is a durable label on the
-publication. The `publications` table has no `domain` column, and `_meta.tools` has no domain key.
-Today a client can only learn the domain by reading tool descriptions or by asking the owner.
+publication. **As of phase 2 that label exists:** `publications.domain_id` (nullable, migration 11)
+is written on both the sandbox and promotion paths, and `_meta.tools` carries the four domain keys.
+Old rows still have `NULL` and are derived at read time, so a client that asks for a domain before a
+backfill still gets the right answer. Before phase 2 a client could only learn the domain by reading
+tool descriptions or by asking the owner.
 
 ### 2.4 The agent already has a soft shortlist
 
@@ -128,8 +132,10 @@ should also not add a hard publication-time cap that would become a silent failu
 The pressure is not "too many tools in production". It is:
 
 - The tools service can now describe APIs with many areas, and the owner can select only some of
-  them. A publication does not record which area it belongs to, so a client cannot ask for "the
-  order tools" without fetching everything.
+  them. Until phase 2 a publication did not record which area it belonged to, so a client could not
+  ask for "the order tools" without fetching everything; phase 2 adds the persisted `domain_id` and a
+  service-level `domain=` filter to the list and call paths, so this pressure is now addressed at the
+  data layer. The client-facing `--domain` flag is phase 4.
 - The MCP server lists every published tool of the identity. With a large API, that is a large
   `tools/list` response and a large planner prompt.
 - The agent's shortlist keeps every read today, so nothing is currently lost at 10 tools; but the
@@ -508,28 +514,37 @@ in one domain; it holds no credentials, no connector, and no executor.
 
 For a publication whose artifact uses operations `O`:
 
-1. Load the artifact content and its proposal version's `spec_id`.
-2. Read `spec_areas` for that `spec_id`. If the owner saved areas, build
-   `{group_key: area_name}` from each area's `group_keys`.
-3. Compute `{operation_id: group_key}` with `areas.assignments(inventory)`.
-4. The domains of the tool are the distinct area names of `O`, in step order.
-5. The primary `domain_id` is the slug of the first step's area. `domain_label` is the area name.
-6. If no saved areas exist, use the API's own base groups (tags/paths) and their labels.
-7. If no specification or no group can be resolved, use `general` with label `General` and source
-   `fallback`.
+1. Load the artifact content. Resolve `spec_id` from `content["source"]["spec_id"]` first, then from
+   the proposal version's `versions` row.
+2. Load `specifications.inventory` for that `spec_id` and compute `{operation_id: group_key}` with
+   `areas.assignments(inventory)`.
+3. Read `spec_areas` for that `spec_id`. If the owner saved areas, build
+   `{group_key: area_name}` from each area's `group_keys`. When the row's `selected` list is
+   non-empty, only the selected areas contribute names; the rest fall back to their tag/path label.
+4. Walk the artifact's steps in order and resolve each step's name: the saved area name if its group
+   has one, else `areas.label(group)`.
+5. The domains of the tool are the distinct names, in step order. The primary `domain_id` is the slug
+   of the first step's name; `domain_label` is that name.
+6. If no specification or no group can be resolved, use `general` with label `General` and source
+   `fallback`. If names exist but none has an ASCII slug, keep the first Unicode label and use the
+   `general` id; never discard the owner's text.
+7. Slug collisions merge into the first step-order name and log `publication_domain_merged`; do not
+   append `-2`.
 
-The publication row stores `domain_id`. `_meta.tools` must expose `domain`, `domain_label`,
-`domain_source` (`areas`, `tags`, `fallback`, or `stored` for a value read back from the column) and
-`domains`, so a client can tell a real label from a fallback; acceptance criterion 4 in the plan
-requires them. A tool that spans domains is listed in every domain it touches for discovery, but its
-persisted `domain_id` is the primary domain. The primary-versus-list choice is open decision 14.1 in
-the plan, whose default is "one primary, full list computed".
+`domain_source` describes the whole derivation, not one step: `areas` only when every name came from
+the saved area row, otherwise `tags` as soon as any step fell back to an API tag. The publication row
+stores `domain_id`. `_meta.tools` exposes `domain`, `domain_label`, `domain_source` (`areas`, `tags`,
+`fallback`, or `stored` for a value read back from the column) and `domains`, so a client can tell a
+real label from a fallback; acceptance criterion 4 in the plan requires them. A tool that spans
+domains is listed in every domain it touches for discovery, but its persisted `domain_id` is the
+primary domain. This was decision 14.1 in the plan, decided 2026-12-01: one primary, full list
+computed.
 
 ### 6.3 The three meta-tools
 
 | Tool | Input | Output | Side effect |
 |---|---|---|---|
-| `search_tools` | `query`, optional `domain`, optional `limit` | ranked tool summaries | none |
+| `search_tools` | `query`, optional `domain`, optional `limit`, optional `offset` | ranked tool summaries | none |
 | `describe_tool` | `name` | schema, annotations, `_meta.tools` | none |
 | `invoke_tool` | `name`, `arguments` | the normal execution envelope | one read-only execution |
 
@@ -601,12 +616,11 @@ completed and recommended a staged hybrid: option A first, with seams for B and 
 | implementation-readiness | reviewer sub-agent x2: quota error; in-session | §5 |
 | structural | reviewer sub-agent: completed | findings folded into both documents |
 
-The in-session lenses are **first-party** findings, not independent review. The sub-agent attempts are
-queued in `mcp-domain-separation-review-queue.json`; the queue retries every 45 minutes and resumes
-at the first lens not marked `done`, so the independent pass can finish when the provider quota
-resets without redoing completed work.
+The in-session lenses were first-party findings; the six independent reviewer lenses have since
+completed and their reports are in `mcp-domain-separation-review.md` §7-§12 with a disposition for
+each. `mcp-domain-separation-review-queue.json` is the run record; no retries remain.
 
-The in-session review produced three blockers, all now reflected in the plan:
+The independent review confirmed three blockers, all now reflected in the plan:
 
 1. the Code Mode read-only gate must be server-derived and tested against a forgery;
 2. there must be an end-to-end test of shortlist-cut, find, then look-up;
@@ -614,18 +628,19 @@ The in-session review produced three blockers, all now reflected in the plan:
 
 The structural lens produced six document blockers, all applied: the knowledge decision now has one
 status, `FocusDomain` is owned by phase 7, the rollout uses phase numbers only, the decisions section
-states which are open and gates its phases on them, this plan review status is repeated in the plan,
+states which are open and gates its phases on them, the plan's review status is repeated in the plan,
 and the `spec_areas.content` shape is corrected in §2.3.
 
-The companion plan has been written to be reviewed on its own. Before implementation, the following
-should still happen:
+The companion plan has been written to be reviewed on its own. The state at the last planning pass:
 
-1. Re-run the missing lenses against this document and the plan, when the provider allows.
-2. Resolve the open decisions in section 14 of the plan.
-3. Obtain explicit approval for phase 2 (domain derivation and persistence) and phase 3 (gateway
-   extraction) before touching code.
+1. The six independent lenses have run and their findings are folded in or recorded.
+2. Decisions 14.2 and 14.6 were resolved by phase 2 and are recorded as decided; 14.3-14.5 stay open
+   until their phase starts.
+3. Phase 2 is implemented (`3fe870a`, follow-up `fb8959c`). Phase 3 (gateway extraction) is not
+   started and needs explicit approval.
 
-No code has been changed, and no commit has been made on `feat/mcp-domain-separation`.
+Phase 1 was committed (`3a769be`), phase 2 followed (`3fe870a`, `fb8959c`). The delivered V4/V5 ZIPs
+and reports are outside this branch's history.
 
 ---
 
@@ -637,16 +652,17 @@ wins:
 
 1. **Primary domain vs all domains.** Decided 2026-12-01: persist one `domain_id`, compute the full
    list for discovery.
-2. **Saved AI areas vs raw tags.** Use the saved area name when it exists, else the tag/path label.
-   Proposed: yes.
+2. **Saved AI areas vs raw tags.** Decided 2026-12-01 by phase 2: use the saved area name when it
+   exists, else the tag/path label. `domain_source` is tool-wide: `areas` only when every name came
+   from the saved row, else `tags`.
 3. **Writes through `invoke_tool`.** Keep read-only for now. Proposed: yes, for this whole plan.
 4. **Dedicated domain process.** Support `--domain` but do not use it in the shipped agent config.
    Proposed: yes.
 5. **Dashboard domain filter.** Add it in phase 8, not in the first migration. Proposed: yes.
 6. **Knowledge as an MCP domain.** Decided (Fork 2), not open: keep it behind `EvidenceProvider`.
    The plan's §14.7 records it as out of scope so the answer is findable.
-7. **Domain slug collisions.** Two area names that slug to the same ID: merge or suffix? Proposed:
-   merge, keep the first label, log a warning.
+7. **Domain slug collisions.** Decided 2026-12-01 by phase 2: merge, keep the first step-order label,
+   log `publication_domain_merged`. Do not suffix.
 8. **Code Mode timing.** Decided 2026-12-01: ship last and client-gated; phases 2, 3, 6, 7, 8 are the
    deliverable.
 

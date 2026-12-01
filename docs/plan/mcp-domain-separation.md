@@ -1,21 +1,34 @@
 # Plan: domain-aware MCP servers behind a gateway
 
-Status: plan only (2026-12-01). No code has been changed. Read the whole file before starting a
-phase. Implementation starts only after this plan and
-`Docs/plan/mcp-domain-separation-concepts.md` are approved.
+Status: implementing (2026-12-01). Phase 2 is implemented; phase 3 is next. Phases 4 and 5 are
+deferred by decision 14.9 until a real client needs them; phases 6-8 are not started. Read the whole
+file before starting a phase. Each later phase starts only after this plan and
+`Docs/plan/mcp-domain-separation-concepts.md` are approved for that phase.
 
-Review status (2026-12-01): the six review lenses were run in-session and their findings, with a
-disposition for each, are in `Docs/plan/mcp-domain-separation-review.md`. The six independent
-reviewer sub-agents could not run because the provider's free-usage limit was reached; the queue in
-`mcp-domain-separation-review-queue.json` retries them and resumes at the first incomplete lens, and
-their findings must be folded in before phase 2 starts if any of them runs. This plan already
-carries the fixes for the three blockers the in-session review found.
+Built state:
+
+| Phase | State | Evidence |
+|---|---|---|
+| 0 Baseline | done | tools `753 passed, 1 failed`; agent `4270 passed, 1 failed`. Both failures pre-date this work (route-count drift; old "Team" wording in a V5 report) and are recorded in §12. |
+| 1 Concepts and plan | done | `3a769be` |
+| 2 Derive and persist publication domains | done | `3fe870a`, follow-up `fb8959c`; tools `774 passed, 1 failed` (the same route-count drift) |
+| 3 Gateway extraction | next; not started | — |
+| 4-5 `--domain`, Code Mode | deferred by §14.9 | — |
+| 6-8 Agent, backfill, docs | not started | — |
+
+Review status (2026-12-01): all six independent review lenses completed. Their reports are in
+`Docs/plan/mcp-domain-separation-review.md` §7-§12, each with a disposition. The open items that must
+be closed before the phase they own are listed in that file; the ones folded into this document are
+already applied below. `mcp-domain-separation-review-queue.json` is the run record and needs no
+further retries.
 
 Branch: `feat/mcp-domain-separation`, created from `security/remediation-v5` at `c1fb4d5`.
 Do not touch `tool_generation_mcp/` (the excluded legacy copy). Do not delete or commit the
-untracked `redteam_*.json`, `scan.json`, or `Docs/reports/george_weekly/` artifacts. Do not modify,
-rebuild, or replace the delivered V4/V5 ZIPs or their reports; the only planned edit under
-`Docs/reports/security_v5/` is the additive authorization-matrix row in section 8.4.
+repository-root untracked `redteam_*.json` and `scan.json`, or `Docs/reports/george_weekly/`. Do not
+modify, rebuild, or replace the delivered V4/V5 ZIPs or their reports (they are outside this branch's
+history); the only planned edit under `Docs/reports/security_v5/` is the additive
+authorization-matrix row in section 8.4.
+
 
 ## Contents
 
@@ -40,8 +53,16 @@ ends with:
 If a phase reveals that an earlier decision is wrong, stop and update this document before
 continuing. Do not accumulate half-applied behavior across phases.
 
-The plan is intentionally written against the current code, not an imagined refactor. The main
-existing anchors are:
+The plan is intentionally written against the current code, not an imagined refactor. Today one
+stdio process is spawned per `(business, identity)`; its identity comes from the trusted connector
+config at startup, and every list and call re-checks the publication through `check_publication`. A
+separate production mode reads the verified customer from `_meta.ticketeasy`. Areas already exist and
+are derived from the API's tags/paths; publications gained a derived `domain_id` in phase 2. The
+agent receives the published list, shows the planner a menu built by `_shortlist`, and `look_up`
+re-checks publication, permission, read-only, schema and identity. Code Mode, `--domain` and the
+agent search move do not exist yet.
+
+The main existing anchors are:
 
 | Concern | Current file |
 |---|---|
@@ -62,6 +83,14 @@ existing anchors are:
 
 Terms used with a specific meaning in this plan:
 
+- **Tenant / business**: the same entity. The tools service field is `business_id`.
+- **Publication**: a reviewed artifact released as an MCP tool. A publication is valid only while
+  `check_publication` passes; it is the enforcement boundary, not just a record.
+- **Publication view**: the API/dashboard dict for one publication
+  (`Publication.publication_view`), distinct from the MCP tool definition built by `publishing.tool`.
+  Both carry the four domain keys; the API uses `domain_label`.
+- **Area**: the existing grouping derived from an API's tags/paths (`areas.py`, persisted in
+  `spec_areas`). A domain is an area label attached to a publication; it is not a new grouping.
 - **DomainInfo**: the frozen value object `domains.py` returns; `primary`, `label`, `all`, `source`.
   It is internal. Its `meta()` is not the wire object (see §4.1).
 - **DomainModule**: the frozen, in-process view of one domain's published tool definitions, built by
@@ -70,6 +99,16 @@ Terms used with a specific meaning in this plan:
   definitions into `DomainModule`s, optionally narrowed to `--domain`.
 - **Wire meta**: the keys on `_meta.tools` in a tool definition: `domain`, `domain_label`,
   `domain_source`, `domains` (§6.3).
+- **Code Mode**: the optional, read-only `search_tools` / `describe_tool` / `invoke_tool` meta-tools
+  in §4.4. It is not arbitrary code execution and it is deferred by §14.9.
+- **Intent**: a tenant-configured request type; its `kind` is lookup, action or knowledge, and an
+  action intent names the tool that performs it. The reader is the understanding stage that maps a
+  customer message to intents.
+- **Move**: one proposed step the planner returns (`LookUp`, `SearchPolicy`, `ProposeAction`,
+  `AskCustomer`, `HandOver`, `Reply`, and later `FindTools`/`FocusDomain`). Code checks and executes
+  it; the model never runs a tool.
+- **Shortlist**: the bounded tool menu `reads._shortlist` builds for the planner. Today it keeps
+  every read and cuts writes outside active intents.
 
 ---
 
@@ -99,6 +138,9 @@ Terms used with a specific meaning in this plan:
 - No change to `services/tools/tools_service/executor.py` or the connector/credential model.
 - No change to the agent's action gate order, identity rules, ownership checks, policy checks,
   confirmation, or result verification.
+- No touching `tool_generation_mcp/` (the excluded legacy copy), the repository-root untracked
+  `redteam_*.json` / `scan.json`, `Docs/reports/george_weekly/`, or the delivered V4/V5 ZIPs and
+  their reports. These are not cleanup candidates; leave them exactly as found.
 
 ### 1.3 Invariants that must stay true
 
@@ -111,7 +153,10 @@ Terms used with a specific meaning in this plan:
 4. **Reads are not writes.** `invoke_tool` refuses a write tool and sends no request.
 5. **Fail closed.** Unknown domain, unknown tool, missing publication, stale evidence, or a malformed
    meta-tool request produces no side effect.
-6. **Default-off.** Without the new flags, the behavior is the behavior of `c1fb4d5`.
+6. **Default-off for the flags.** Phases 4-8 are inert unless their flag is set: without
+   `--domain`/`--code-mode`/`AGENT_TOOL_SEARCH` the tool list, the calls and the agent menu behave as
+   at `c1fb4d5`. Phase 2 is the one deliberate exception: it adds the domain keys to `_meta.tools` and
+   the `domain_id` column to every new publication, additively, with no flag (§10.3).
 7. **No secret in metadata, logs, or search results.** Domain labels and tool descriptions are not
    secrets; connector credentials and customer values never enter the gateway.
 8. **No public schema break.** New keys are additive. `_meta.tools` is an extension point already;
@@ -235,7 +280,7 @@ A publication has:
   persisted `domain_id` was available.
 
 A tool that spans domains is listed in every domain it touches for discovery, but its persisted
-`domain_id` is the primary domain. This is an open decision in section 14; the proposed default is
+`domain_id` is the primary domain. Section 14.1 records this decision (decided 2026-12-01) and is
 implemented in phase 2.
 
 ---
@@ -273,9 +318,10 @@ Why this shape:
   "published tools of this business in this domain". The first implementation filters after
   derivation in Python because old rows have `NULL`; the index makes the optional backfill and a
   later SQL fast path cheap. `publications_active_tool` still serves name lookups.
-- Listing with `domain=` and no backfill loads each row's artifact to derive the label. That is the
-  same artifact load `publication_view` already does for published rows, so it adds no new query
-  shape; after a backfill, a SQL predicate can be added without changing the API.
+- Listing with `domain=` and no backfill loads each row's artifact to derive the label. For a
+  published row that is the same artifact load `publication_view` already does; a disabled row also
+  needs one, so the list does one load per row and no new query shape. After a backfill, a SQL
+  predicate can be added without changing the API.
 - The migration is append-only. Do not edit migrations 1-10.
 
 Update `services/tools/tests/test_migrations.py`:
@@ -292,8 +338,9 @@ Existing publications have `domain_id IS NULL`. They are not broken:
 - `Publication.publication_view` derives the domain from the artifact content when the column is
   `NULL`.
 - `published_tools` and `invoke_published` use the same derivation for filtering.
-- A backfill command (phase 8) can write the derived value for reporting and for faster future
-  lists. The backfill is optional for correctness.
+- A backfill command (phase 8, only if `--domain` ships) can write the derived value for reporting
+  and for faster future lists. The `backfill()` function exists since phase 2; the backfill is
+  optional for correctness.
 
 ### 3.3 Why not a domain table
 
@@ -346,7 +393,8 @@ re-read the same two rows per tool. It is never shared across requests.
 Derivation algorithm:
 
 1. `content["steps"]` gives `operation_id`s in order.
-2. Resolve `spec_id` from the argument, else
+2. Resolve `spec_id` from the argument, else `content["source"]["spec_id"]` (the artifact's own
+   record of the specification it was compiled against), else
    `SELECT spec_id FROM versions WHERE proposal_id=? AND version=?` using
    `content["proposal"]["id"]` and `["version"]`.
 3. Load `specifications.inventory` (JSON) for that `spec_id`.
@@ -354,15 +402,21 @@ Derivation algorithm:
    `{"areas": [{"id", "name", "group_keys", ...}], "error": ...}`, not a bare list.
    - If present, build `{group_key: area_name}` from every area's `group_keys`. When the row has a
      non-empty `selected` list, build the map only from the areas whose `id` is selected; otherwise
-     from every area. Source `areas`.
-   - If absent, use `areas.base_groups(inventory)` labels. Source `tags`.
+     from every area.
+   - If the row is absent or unreadable, the map is empty and every step takes the tag/path label in
+     step 6. There is no separate `base_groups` lookup; `areas.label(group)` is the fallback.
 5. Build `{operation_id: group_key}` with `areas.assignments(inventory)`.
 6. For each step's operation, resolve the area name. If the group has no area, use
-   `areas.label(group)` and mark the source `tags`.
-7. Deduplicate names in step order. The first is the primary.
-8. Slug every name for `all`; slug the primary for `domain_id`.
+   `areas.label(group)`.
+7. Deduplicate names in step order. The first is the primary. The tool's `source` describes the whole
+   derivation: `areas` only when every resolved name came from the saved area row, otherwise `tags`
+   as soon as any step fell back to an API tag.
+8. Slug every name for `all`; slug the primary for `domain_id`. Slug collisions keep the first name
+   in step order and log `publication_domain_merged`.
 9. If there is no spec, no inventory, or no step operation, return
    `DomainInfo(FALLBACK_DOMAIN, "General", (FALLBACK_DOMAIN,), "fallback")`.
+10. If names exist but none has a non-empty ASCII slug, return the `general` id with the first
+    original (Unicode) label and source `fallback`; never discard the owner's label.
 
 `slug` rules:
 
@@ -370,8 +424,9 @@ Derivation algorithm:
 - Use `unicodedata.normalize("NFKD", text)` and drop non-ASCII marks before the regex, so an
   Arabic-only area label falls back to `general` rather than producing an empty or unstable ID.
   The human `label` keeps the original Unicode.
-- If two area names slug to the same ID, merge them and log a warning. The first label in area order
-  wins. Do not append `-2` silently; a merged domain is easier to explain than a hidden duplicate.
+- If two names slug to the same ID, merge them and log `publication_domain_merged`. The first name in
+  step order wins. Do not append `-2` silently; a merged domain is easier to explain than a hidden
+  duplicate.
 - Never use the label as a SQL identifier or a file path. All SQL is parameterized.
 
 `for_publication`:
@@ -393,9 +448,11 @@ Derivation algorithm:
 - Derive with `for_publication`.
 - With `apply=True`, `UPDATE publications SET domain_id=? WHERE id=? AND domain_id IS NULL`.
 - Return `[{id, tool_name, domain, applied}]` for the operator.
-- A CLI entry point at the bottom of the module:
+- A CLI entry point at the bottom of the module (phase 8, only if `--domain` ships):
   `python -m tools_service.domains --database ... [--business-id ...] [--apply]`.
   It uses the same `Settings`/`Store` construction as `mcp_server.main`, but only for this command.
+  Phase 2 ships the function without a CLI. The command fills only `NULL` rows; it cannot relabel an
+  existing row. To pick up an area rename, republish the tool.
 
 ### 4.2 `services/tools/tools_service/services/publication.py`
 
@@ -417,6 +474,8 @@ Changes:
    - keep the rest of the insert and the idempotent active-publication behavior unchanged.
 4. `publications(business_id=None, artifact_id=None, domain=None)`:
    - optional filter after `publication_view`; default `None` returns everything.
+   - the input is slug-normalized with `domains.slug`, so `domain="Order Management"` matches
+     `order-management`, exactly like `DomainInfo.matches`.
 5. `published_tools(business_id, identity, production=False, domain=None)`:
    - create one `memo = {}` per call;
    - after `check_publication`, compute
@@ -427,9 +486,10 @@ Changes:
    - pass `domain=info.meta()` to `publishing.tool(...)`.
 6. `invoke_published(..., production=False, domain=None, channel="mcp_stdio")`:
    - after resolving `pub` and before `run_sandbox`, if `domain is not None`, compute
-     `info = domains.for_publication(self.store, self.building, pub,
-     content=self.building.artifact(pub["artifact_id"])["content"])` and refuse with
-     `AppError("tool_not_published", ...)` when `not info.matches(domain)`. The existing
+     `info = domains.for_publication(self.store, self.building, pub)` with no pre-loaded content and
+     refuse with `AppError("tool_not_published", ...)` when `not info.matches(domain)`. Letting
+     `for_publication` load the artifact keeps its defensive `except`: a missing or corrupt artifact
+     must answer "not published in this domain", never surface an artifact error. The existing
      `run_sandbox` re-check still runs.
    - put `channel` in the `audit` dict instead of the hard-coded `"mcp_stdio"`.
    - Keep the positional order: the new parameters are keyword-with-default at the end. Existing
@@ -512,12 +572,18 @@ Implementation notes:
 - `McpGateway.list_tools()` returns the native definitions in the same order as
   `published_tools` (grouping must not reorder the flat list), then the meta-tools when enabled.
 - `McpGateway.call_tool()`:
-  - meta-tool names are handled first;
+  - meta-tool names are handled first; each meta-tool handler catches `AppError` itself and returns
+    a `publishing.rejected(pub, exc)`-shaped envelope with `tool_not_published` for an unknown name,
+    so one error code does not have two wire shapes. Only a **native** name may propagate
+    `AppError` to `mcp_server.py`, which already converts `tool_not_published` into
+    `MCPError(INVALID_PARAMS, ...)`.
   - native names go to `service.invoke_published(...)` with `domain=self.domain` and
     `channel="mcp_stdio"`;
-  - let `AppError` propagate to `mcp_server.py`, which already converts
-    `tool_not_published` into `MCPError(INVALID_PARAMS, ...)` and everything else into a rejected
-    envelope.
+  - `invoke_tool` calls `service.invoke_published(..., domain=self.domain, channel="mcp_code_mode")`
+    explicitly, so the execution row records the Code Mode channel; `search_tools` and
+    `describe_tool` never call the service and write no execution row.
+  - a `--domain` process may not be widened by a `domain` argument: `DomainRegistry.search` filters
+    the already-scoped `tools()` and ignores (or rejects) any `domain` outside `only` one.
 - Search scoring is deterministic and explainable:
   - exact name match: 100;
   - name starts with the query: 60;
@@ -529,22 +595,25 @@ Implementation notes:
   - Break ties by name.
 - Tokenization: lowercase, split on non-alphanumeric characters. Keep it simple; do not add a
   stemming library.
-- If `query` is empty (allowed by the schema for "list all"), return the first `limit` tools sorted
-  by domain then name with score 0. This guarantees a client can enumerate through the meta-tool
-  without receiving every native definition in one `tools/list`.
-- The search response includes `total`, `truncated`, and `hint` when no token matched. The hint is a
-  fixed sentence; it never includes customer data.
-- `describe_tool` returns the full native definition for one tool plus `meta`, or a rejected
-  envelope with `tool_not_published`.
+- If `query` is empty (allowed by the schema for "list all"), return a page of tools sorted by
+  domain then name, score 0. The request takes `offset` (default 0) and the response returns
+  `next_offset` when more exist, so a client can page through a domain instead of receiving every
+  native definition in one `tools/list`.
+- The search response includes `total`, `truncated`, `next_offset`, and `hint` when no token matched.
+  The hint is a fixed sentence; it never includes customer data.
+- `describe_tool` returns the full native definition for one tool, including its `_meta.tools`, or a
+  rejected envelope with `tool_not_published`.
 - `invoke_tool` does not validate the target tool's `arguments` itself; the normal
   `service.invoke_published` path does. It validates only its own wrapper (`name` string,
-  `arguments` object) as described below. It checks `annotations.read_only_hint` before calling. If
-  the field is missing, treat the tool as a write (fail closed).
+  `arguments` object) as described below. It refuses unless the definition is conservatively
+  read-only: every step's method is `GET`/`HEAD`/`OPTIONS` **and** every step's `effect` is `read`
+  (see §7.2). If the annotation is missing or any step fails that check, treat the tool as a write
+  (fail closed).
 - That hint must be the one `publishing.tool` derived from the artifact's step effects
-  (`read_only_hint=not writes`, `publishing.py:287`). Never trust an annotation sent by the caller:
-  the gateway builds the tool definition itself from `service.published_tools`, so there is no path
-  for a caller to supply one. A test must prove a forged `annotations` or `_meta` in the request
-  changes nothing.
+  (`read_only_hint=not writes`, the `annotations=dict(...)` expression in `publishing.tool`). Never
+  trust an annotation sent by the caller: the gateway builds the tool definition itself from
+  `service.published_tools`, so there is no path for a caller to supply one. A test must prove a
+  forged `annotations` or `_meta` in the request changes nothing.
 
 Meta-tool definitions (all three are fixed; no dynamic schema):
 
@@ -558,7 +627,8 @@ Meta-tool definitions (all three are fixed; no dynamic schema):
     "properties": {
       "query": {"type": "string", "maxLength": 200, "default": ""},
       "domain": {"type": "string", "maxLength": 64},
-      "limit": {"type": "integer", "minimum": 1, "maximum": 25, "default": 10}
+      "limit": {"type": "integer", "minimum": 1, "maximum": 25, "default": 10},
+      "offset": {"type": "integer", "minimum": 0, "default": 0}
     },
     "additionalProperties": false
   },
@@ -604,7 +674,8 @@ MCP `Server` passes `arguments` through without validating `input_schema`. `McpG
 checks each meta-tool before doing any work:
 
 - `search_tools`: `query` must be a string of at most 200 characters (missing = `""`); `domain`, if
-  present, a string of at most 64 characters; `limit`, if present, an integer 1-25 (default 10).
+  present, a string of at most 64 characters; `limit`, if present, an integer 1-25 (default 10);
+  `offset`, if present, an integer of at least 0 (default 0).
 - `describe_tool` / `invoke_tool`: `name` must be a non-empty string of at most 128 characters;
   `arguments`, if present, must be a JSON object.
 - A failure returns a `rejected` envelope with `invalid_arguments`, never an exception and never a
@@ -658,18 +729,23 @@ Changes:
    - keep `--business-id`, `--identity`, `--database`, `--connectors`, `--sandbox-hosts`,
      `--context-from-client` exactly as they are.
 4. Log startup fields:
-   `log.info("serving ... domain=%s code_mode=%s", args.domain or "*", code_mode)`.
+   `log.info("serving ... domain=%s code_mode=%s", args.domain or "*", code_mode)`. When a requested
+   domain matches no published tool while other domains do, log
+   `mcp_gateway_domain_empty domain=<domain> known=<count>` once, so a typo is visible without
+   making startup fail.
 5. `--domain` and `--code-mode` compose, and the scope wins:
    - `tools/list` returns the native tools of that domain plus the three meta-tools;
-   - `search_tools` searches only that domain's tools;
+   - `search_tools` searches only that domain's tools, and a `domain` argument cannot widen the
+     process scope;
    - `describe_tool` / `invoke_tool` for a name outside the scope returns the existing
      `tool_not_published` reason, whose message names the scope:
      `"<name> is not published in this process's domain (<domain>)"`. Do not invent a new error
      code: an existing client already handles `tool_not_published`, and a second code would be one
      more thing every client must learn.
    - a process without `--domain` behaves as `*`.
-5. Do not validate the domain against the database at startup. An empty domain is a valid state
-   before the first publication; a typo shows an empty list, which is safe and visible in the log.
+6. Do not validate the domain against the database at startup. An empty domain is a valid state
+   before the first publication; a typo shows an empty list plus the empty-domain warning, which is
+   safe and visible in the log.
 
 `build_server` keeps its first four positional parameters and adds the new ones at the end, so any
 existing test or script that imports it still works.
@@ -710,14 +786,16 @@ Keep the existing facade behavior and method names.
 
 ### 4.8 `services/tools/tools_service/services/promotion.py`
 
-The production publication insert at the promotion path must also persist a domain. The promotion
-already knows the source specification, so pass it explicitly instead of relying on the proposal
-version lookup:
+The production publication insert at the promotion path must also persist a domain. The artifact's
+content already records the specification it was compiled against, so no extra lookup is needed:
 
 ```python
-spec_id = self.building.proposals.view(pid, source["version"])["spec_id"]
-info = domains.for_content(self.store, pc, spec_id=spec_id)
+info = domains.for_content(self.store, pc)
 ```
+
+`for_content` resolves `content["source"]["spec_id"]` first and only then falls back to the
+`versions` row, which is the same resolution the sandbox path uses. Do not pass `spec_id` from
+`proposals.view` here; the source record is the artifact's own statement of what it was built from.
 
 Then add `domain_id` to the `INSERT INTO publications(...)` column list and values. A production
 publication created before this change has `NULL` and is derived at read time.
@@ -781,11 +859,11 @@ model. An empty default preserves every existing construction and test.
           spec = state.declared.get(name) if state is not None else None
       return spec.model_copy(update={"domain": resolved.domain or ""}) if spec and resolved else spec
   ```
-  The two call sites pass what they already have: `served()` passes
-  `state.resolved.get(name)` (line ~239), and `call()` passes `resolved` (line ~269). The
-  `_resolve` loop at line ~356 passes nothing; `_resolve` fills `ResolvedTool.domain` itself from
-  `_meta`. The binding's own `spec` wins for every other field; domain is metadata from the
-  publication, not a business declaration.
+  The two call sites pass what they already have: `ToolCatalog.list_tools` passes
+  `state.resolved.get(name)` (the method's local `served` value, line ~239), and
+  `ToolCatalog.call_tool` passes `resolved` (line ~269). The `_resolve` loop at line ~356 passes
+  nothing; `_resolve` fills `ResolvedTool.domain` itself from `_meta`. The binding's own `spec` wins
+  for every other field; domain is metadata from the publication, not a business declaration.
 - Do not change session keying, identity resolution, result mapping, or the production process.
 - If a tool has no domain in `_meta` (old server, old publication), `domain` stays `""`.
 
@@ -803,9 +881,13 @@ model. An empty default preserves every existing construction and test.
 - Add it to `AnyMove` and `Move`; do not add it to `ENDS_THE_TURN`.
 - `ToolMenuEntry` gains `domain: str = ""`.
 - `AgentView` gains `tool_search: bool = False` and `domains: tuple[str, ...] = ()`.
+- `ToolMenuEntry.domain` is never blank: `build_view` maps a missing or empty domain to `"general"`
+  for every entry and for the summary. `ToolSpec.domain` may stay `""` internally (old builds), but
+  the menu and the prompt always see a name.
 - `domains` is built from the published list, not from the shortlist, so it is complete even when
   every tool of a domain was cut. It is `()` when `tool_search` is off, and the prompt renders
-  nothing for it then.
+  nothing for it then. It is a sorted tuple of names, not counts; the planner learns that a domain
+  exists, not how many tools it holds.
 - A tool with no domain metadata (a client served by an older tools-service build) gets
   `domain="general"` and the whole list reports `("general",)`. Never leave it blank: a blank domain
   is invisible to the summary and to `FocusDomain`.
@@ -871,8 +953,8 @@ additive fields with defaults, so nothing else changes when the flag is off.
 
 `domains_of(tools)` returns the sorted, de-duplicated domain of every **published** tool (not just
 the shortlist), with `""` mapped to `"general"`. This is the summary the prompt shows, and it is
-what makes a cut domain visible: the planner can see that a `refunds` domain exists with three tools
-even when none of them scored into the top 10.
+what makes a cut domain visible: the planner can see that a `refunds` domain exists even when none
+of its tools scored into the top 10.
 
 **Find-tools move**
 
@@ -883,6 +965,7 @@ deliberately named differently so a trace, a log line, or a test cannot confuse 
 
 ```python
 TOOL_SEARCH_LIMIT = 12
+MAX_SEARCH_DESCRIPTION = 120
 
 async def find_tools(ctx, move: FindTools) -> ReadResult:
     tools = await _tools(ctx)
@@ -891,21 +974,34 @@ async def find_tools(ctx, move: FindTools) -> ReadResult:
     allowed = [t for t in tools.values() if permissions.check_tool(ctx.tenant, t).allowed]
     ranked = _rank_tools(allowed, move.query)
     matches = ranked[:TOOL_SEARCH_LIMIT]
-    shown = [dict(name=t.name, title=t.title, description=t.description,
+    shown = [dict(name=t.name, title=t.title, description=(t.description or "")[:MAX_SEARCH_DESCRIPTION],
                   kind="read" if t.operation_kind == "read" else "write",
-                  domain=t.domain) for t in matches]
+                  domain=t.domain or "general", arguments=t.input_schema)
+             for t in matches]
     return ReadResult(json.dumps(dict(tools=shown, total=len(ranked), truncated=len(ranked) > len(matches)),
                                  ensure_ascii=False, default=str))
 ```
+
+The result carries the input schema, because a name alone is not enough: the planner must be able
+to build a `LookUp` whose arguments pass `arguments_match_the_schema`. Descriptions are capped so a
+full 12-entry result fits `planner.MAX_RESULT_SHOWN`; `truncated` says when more matched than were
+shown. Add a test that a worst-case result fits, and an end-to-end test that forms the `LookUp` from
+the search result alone.
+
+`_tools(ctx)` is the existing helper in `agent/stages.py` that returns the resolved tool map (or
+`None` when the catalogue is unavailable). `find_tools` must not call the MCP `search_tools`
+meta-tool; it works whether or not the server has Code Mode on.
 
 The search returns metadata only. It never calls a tool and never reads customer data. The planner
 can then emit a `LookUp` with one of the names; `look_up` still checks publication, permission,
 read-only, schema, known order ids, and identity.
 
 `_rank_tools` is a small deterministic function in `reads.py`: lowercased token overlap over name
-(15), title (8), description (5), and capability/domain (5); sort by score desc, then name asc; no
-model call, no stemming. It is separate from the gateway's scorer because it ranks `ToolSpec`s
-rather than MCP definitions, but the weights stay aligned so the behavior is easy to explain.
+(15), title (8), description (2), and capability/domain (5), plus the same exact-name (100) and
+name-prefix (60) bonuses as the gateway scorer; sort by score desc, then name asc; no model call, no
+stemming. It is a separate implementation because it ranks `ToolSpec`s rather than MCP definitions,
+but the weights and tie-breaks are the same table; phase 7 adds a parity test on a shared fixture so
+the two cannot drift silently.
 
 Descriptions come from the shop's own published catalogue and are framed as data by the planner
 prompt, exactly like the menu entries already shown today. Search does not add a new trust channel;
@@ -936,11 +1032,17 @@ it only makes an existing catalogue entry visible when the menu was capped.
 
 ### 5.6 `services/agent/src/agent_service/agent/planner.py` and the prompt
 
-- In `user_prompt`, add `"tool_search": view.tool_search` to the `tools` JSON object:
+- In `user_prompt`, only when `view.tool_search` is true, add `tool_search`, `domains` and each
+  tool's `domain` to the JSON. When the flag is off the serialized prompt is byte-identical to
+  today (a test pins this):
   ```python
-  tools=json.dumps({"read_and_write_tools": tools, "action_intents": actions,
-                    "tool_search": view.tool_search, "domains": view.domains}, ensure_ascii=False)
+  payload = {"read_and_write_tools": tools, "action_intents": actions}
+  if view.tool_search:
+      payload.update(tool_search=True, domains=list(view.domains))
+  tools=json.dumps(payload, ensure_ascii=False)
   ```
+  Each menu entry gains `"domain": t.domain` only when the flag is on; adding the pydantic field
+  alone does not show it to the planner.
 - In `services/agent/prompts/planner_v1.md`, add one entry to the `## system` section's Moves list:
   ```
   - {"kind": "find_tools", "query": "<what you are looking for>", "why": "..."} lists published
@@ -960,19 +1062,31 @@ it only makes an existing catalogue entry visible when the menu was capped.
 - `Deps` gains `tool_search: bool = False`.
 - `Settings` gains `tool_search: bool = False` with env `AGENT_TOOL_SEARCH`.
 - `ENV_VARS` maps `"tool_search": "AGENT_TOOL_SEARCH"`.
-- `build_container(settings)` passes `tool_search=settings.tool_search` into `Deps`.
+- `Orchestrator.__init__` gains `tool_search: bool = False` and passes it into the `Deps(...)` it
+  builds (`turn/handler.py`), because that is where `Deps` is constructed. `build_container(settings)`
+  passes `tool_search=settings.tool_search` when it constructs `Orchestrator`. Tests that construct
+  `Orchestrator` directly keep working because the default is `False`; they can pass the flag
+  explicitly when they test it.
 - Add `AGENT_TOOL_SEARCH=0` (or a commented default) to the **root** `.env.example`; the
   completeness test is `tests/unit/test_docker_files.py::test_the_root_env_example_documents_every_setting`,
   which reads the repository root file, not `services/agent/.env.example`. Adding it to the service
   file as well is optional and harmless.
-- Do not add a per-tenant field. This is an operator-level rollout flag.
+- Do not add a per-tenant field. This is an operator-level rollout flag; its blast radius is every
+  tenant served by that deployment, so staging uses a dedicated deployment (accepted risk, §14.8).
+- Phases 6 and 7 are one deployable unit: the flag ranks the menu in phase 6 and adds the search and
+  focus moves in phase 7. Do not enable it in a deployment that has only phase 6, because ranking
+  would cap reads with no recovery. The phase-6 exit criteria therefore require the phase-7 moves to
+  be present before the flag is turned on anywhere.
 
 ### 5.8 `services/agent/tests/fake_tools_mcp.py`
 
-- Add optional `domain` to the fake tool `_meta.tools` so catalog tests can assert propagation.
-- If a test needs the MCP meta-tools, add fixed handlers for `search_tools`, `describe_tool`,
-  `invoke_tool` that return the same envelopes as the real gateway. Never start the real tools
-  service from an agent test.
+- Add optional `domain` to the fake tool `_meta.tools` so catalog tests can assert propagation. That
+  is script data; no handler change is needed for domain metadata.
+- If a test needs the MCP meta-tools, script them through the fake's existing `tools` + `calls`
+  schema; do not add fixed handlers unless the schema cannot express the response. Never start the
+  real tools service from an agent test.
+- Do not add `--domain`/`--code-mode` passthrough to the fake's `main()`: the shipped agent config is
+  unchanged and no agent test starts it with those flags. If one ever does, update the fake then.
 - Keep the fake server's existing behavior and tool names stable.
 
 ### 5.9 Domain-scoped menu (flag-on; owned by phase 7)
@@ -993,7 +1107,9 @@ phase.
   ```
   `check_move` refuses a domain that is not in the view's `domains` list; the refusal names the
   available ones. `_work` sets `ctx.focus_domain = move.domain` and returns a `ReadResult` listing
-  that domain's tools by name and title only (no arguments, no descriptions).
+  that domain's published tools by name and title only (no arguments, no descriptions). The listing
+  source is the full published list for the tenant, filtered by `permissions.check_tool`, not the
+  already-capped shortlist; a focus is for finding what the cap hid.
 - `build_view` filters `_shortlist(...)` to `ctx.focus_domain` when it is set. The filter is a view
   concern only: `look_up` still checks publication, permission, read-only, schema, and identity, so
   a tool from another domain is still refused if the planner names it.
@@ -1004,6 +1120,9 @@ phase.
   `tool_domains_enabled`, the menu is unchanged, and nothing else differs.
 - Do not add a model role, a second planner, or a specialist process for this. That is G2 in the
   concepts document and is deferred.
+- Tests that phase 7 must add: an unknown `FocusDomain` is refused and names the available domains;
+  a domain whose tools were all cut from the shortlist still appears in `AgentView.domains` and is
+  listable after focusing; `SCHEMA_HINT` in `planner.py` is unchanged.
 
 ---
 
@@ -1044,7 +1163,8 @@ Truth table (native tools are always re-checked per call; the scope only narrows
 
 Agent side: `AGENT_TOOL_SEARCH=0` (default) leaves `_shortlist`, the menu, the move set, and the
 prompt exactly as today. `AGENT_TOOL_SEARCH=1` enables ranked shortlisting, the `domains` summary,
-`find_tools`, and `FocusDomain` together; there is no partial mode.
+`find_tools`, and `FocusDomain` together; there is no partial mode. Phases 6 and 7 are one
+deployable unit, so the flag is not turned on until both have landed (§5.7).
 
 ### 6.2 Agent configuration
 
@@ -1094,9 +1214,9 @@ A new, optional example file documents the rollout without changing the schema:
 ```
 
 This file is documentation, not a new required config. The agent's `ToolsConfig` model is not
-changed. If an operator wants a dedicated domain process, they start the same command with
-`--domain` in their own config; the shipped agent still starts one process per
-`(business, identity)`.
+changed, and the shipped agent still starts one process per `(business, identity)`. If phase 4 ships
+and an operator wants a dedicated domain process, add `--domain <domain>` to the `command` array
+above; the example file itself leaves it out so it keeps matching the current binary.
 
 Do **not** enable `--code-mode` (or `TOOLS_MCP_CODE_MODE=1`) on the process the agent starts. The
 agent already receives every published tool and now reads their domains from `_meta.tools`; the
@@ -1136,7 +1256,7 @@ New keys in `_meta.tools`:
 |---|---|
 | Native tool unknown, disabled, stale, or outside `--domain` | `MCPError(-32602, data={"code": "tool_not_published"})`, no request |
 | Meta-tool called with `--code-mode` off | `tool_not_published`, no request |
-| `search_tools` bad query/limit | `rejected` envelope with `invalid_arguments`, no request |
+| `search_tools` bad query/limit/offset | `rejected` envelope with `invalid_arguments`, no request |
 | `describe_tool` unknown name | `rejected` envelope with `tool_not_published` |
 | `describe_tool` missing or non-string name | `rejected` envelope with `invalid_arguments`, no request |
 | `invoke_tool` unknown name | `rejected` envelope with `tool_not_published` |
@@ -1172,8 +1292,12 @@ domain flag.
 
 `invoke_tool` is the only meta-tool with a side effect, and it is read-only:
 
-- It refuses `annotations.read_only_hint is False` before any call.
-- If the annotation is missing, it treats the tool as a write and refuses (fail closed).
+- It refuses unless the definition is conservatively read-only: every step's method is
+  `GET`/`HEAD`/`OPTIONS` **and** every step's `effect` is `read`. Checking the annotation alone is
+  not enough, because the annotation is derived from the same `effect` field; the method check is a
+  second, independent guard against a mislabelled artifact.
+- If the annotation is missing or any step fails either check, it treats the tool as a write and
+  refuses (fail closed).
 - It calls `service.invoke_published`, not the executor directly. The publication re-check, identity,
   schema validation, access enforcement, rate limits, and audit record all still apply.
 - It cannot choose a customer, identity, credential, or connector through `arguments`. On a
@@ -1184,6 +1308,12 @@ domain flag.
 - A client cannot turn a read into a write by lying in `arguments`; the executor's artifact has fixed
   steps, and a read tool has no write step. An argument that tries to select a different operation
   is rejected by the schema.
+
+This is a **guardrail on the meta-tool**, not a boundary against a client that can spawn the same
+process and call `tools/call` natively: that client can already reach every published tool,
+including writes, subject to the publication and executor checks. The real control remains the
+trusted spawning client, the fixed identity, and `check_publication`; `invoke_tool` only keeps the
+read-only promise of Code Mode honest.
 
 If a future requirement needs writes through Code Mode, it must design the client-side gate order
 first. A direct write would bypass the agent's confirmation, policy check, ownership check, and
@@ -1242,8 +1372,16 @@ New `services/tools/tests/test_domains.py`:
 | `test_saved_area_name_wins_over_tag` | `spec_areas` name is used; source `areas` |
 | `test_tag_fallback_uses_api_groups` | no `spec_areas`; source `tags`; label from tag/path |
 | `test_missing_spec_is_general` | source `fallback`; `domain_id == "general"` |
-| `test_multi_area_tool_has_primary_and_all` | primary is first step; `all` preserves order |
-| `test_slug_collision_merges_without_losing_the_label` | two names, one ID; warning path is deterministic |
+| `test_multi_area_tool_has_primary_and_all_in_step_order` | primary is first step; `all` preserves order |
+| `test_only_selected_areas_name_a_tool` | a non-selected area falls back to its tag; source is tool-wide |
+| `test_slug_collision_merges_without_losing_the_label` | two names, one ID; the first step-order name wins |
+| `test_an_arabic_only_label_keeps_its_text_and_a_general_id` | id `general`, label keeps the Unicode |
+| `test_pairing_skips_a_label_without_an_ascii_slug` | a skipped label cannot shift the primary |
+| `test_matches_slugs_its_input` | label, value and `--domain` forms compare equal |
+| `test_for_publication_prefers_the_stored_value` | a persisted slug wins; `all` starts with it |
+| `test_for_publication_without_content_uses_the_stored_slug` | source `stored` only when nothing is readable |
+| `test_a_corrupt_artifact_does_not_break_the_read_path` | a `ValueError` from the artifact load becomes a fallback |
+| `test_the_missing_event_names_the_publication_only` | `publication_domain_missing` carries ids, no content |
 | `test_backfill_only_touches_null_rows` | `apply=False` writes nothing; `apply=True` writes only NULL |
 | `test_migration_11_upgrades_a_version_10_database` | an old database gets `domain_id` (NULL on existing rows) and the index; `schema_migrations` shows 11 |
 
@@ -1256,13 +1394,16 @@ New `services/tools/tests/test_publication_domains.py`:
 
 | Test | Asserts |
 |---|---|
-| `test_publish_persists_domain_id` | new row has the derived slug |
-| `test_publication_view_derives_domain_for_old_row` | a row inserted with `NULL` gets the domain at read time |
-| `test_published_tools_filters_by_domain` | only matching tools; no call |
+| `test_publish_persists_domain_id` | new row has the derived slug; `domain_label`/`domain_source`/`domains` in the view |
+| `test_a_disabled_publication_still_reports_its_domain` | a disabled row keeps its label |
+| `test_published_tools_carry_domain_and_filter_by_it` | `_meta.tools` keys; list filters by slug/label |
 | `test_invoke_published_refuses_outside_domain` | `tool_not_published`; backend request count unchanged |
-| `test_multi_domain_tool_is_listed_in_each_domain` | matches both domains |
-| `test_promotion_publication_persists_domain` | production insert path carries the slug |
-| `test_publishing_tool_meta_has_domain` | `_meta.tools` keys and values |
+| `test_an_old_row_without_a_domain_derives_on_the_read_path` | a `domain_id IS NULL` row derives through the view and the list filter |
+| `test_a_missing_artifact_with_no_stored_domain_refuses_the_call` | a missing artifact answers `tool_not_published`, not an artifact error |
+| `test_publishing_tool_merges_domain_meta` | every pre-existing meta key survives; domain keys are additive |
+
+Promotion-domain persistence is asserted in `services/tools/tests/test_production.py` (the existing
+promotion test gains the `domain`/`domain_source` assertion and the stored column check).
 
 Use the existing `helpers.publication` and `helpers.desk` fixtures where possible. Do not add a new
 fixture provider.
@@ -1270,7 +1411,16 @@ fixture provider.
 ### 8.3 Tools service: MCP stdio
 
 New `services/tools/tests/test_mcp_gateway_stdio.py`, using the real SDK client and the real server
-process like `test_mcp_stdio.py`:
+process like `test_mcp_stdio.py`. Its `desk`/`session`/`free_port` helpers are module-local today:
+move them to `services/tools/tests/helpers/` first (or import them), rather than copying the
+subprocess fixture.
+
+Fixture recipe for the multi-domain and 30-tool cases, so acceptance 5/7/8 are executable rather
+than prose: a helper that publishes N proposals/artifacts for one business and identity through the
+existing sandbox path, with tags chosen to produce 3 domains, and a typed `free_port` uvicorn
+fixture. Define the expected counts in the test (30 tools, 3 domains, 11 reads) instead of relying
+on a tenant that happens to be large: no current tenant has 11+ **allowed** reads, so
+`_shortlist`'s `> SHORTLIST_OVER` branch is otherwise never exercised.
 
 | Test | Asserts |
 |---|---|
@@ -1285,14 +1435,11 @@ process like `test_mcp_stdio.py`:
 | `test_invoke_write_is_refused_without_a_request` | `code_mode_read_only`; request count unchanged |
 | `test_disabled_publication_disappears_from_search_and_invoke` | disable, then both fail; no restart |
 | `test_code_mode_off_refuses_meta_tool_names` | `tool_not_published` |
+| `test_native_unknown_tool_is_an_mcp_error_and_meta_unknown_is_an_envelope` | the two wire shapes for the same code |
+| `test_code_mode_invoke_records_its_channel` | the audit/execution row says `mcp_code_mode` |
 
-Also update `services/tools/tests/test_mcp_stdio.py` with one assertion:
-
-```python
-assert tool.meta["tools"]["domain"]
-```
-
-This proves the metadata is on the wire without changing the existing behavior.
+`services/tools/tests/test_mcp_stdio.py` already gained the wire assertion in phase 2
+(`tool.meta["tools"]["domain"]` and the `domain_source` value); do not duplicate it.
 
 ### 8.4 Tools service: authorization matrix
 
@@ -1320,7 +1467,8 @@ Extend `services/agent/tests/unit/adapters/test_tools_catalog.py`:
 
 Extend `services/agent/tests/unit/contracts/test_tools.py` (or the nearest contract test):
 
-- `ToolSpec(name="x", capability="x")` still validates without `domain`;
+- `ToolSpec(name="x", capability="x", operation_kind="read")` still validates without `domain`
+  (`operation_kind` is required today; show it in the example);
 - `ToolSpec(..., domain="orders")` round-trips.
 
 ### 8.6 Agent: shortlist and search
@@ -1331,15 +1479,18 @@ New `services/agent/tests/unit/agent/test_tool_search.py`:
 |---|---|
 | `test_shortlist_is_unchanged_when_the_flag_is_off` | the exact old list for an 11+ tool tenant, including every read |
 | `test_ranked_shortlist_keeps_intent_tools` | intent tools and verify tool always included |
-| `test_ranked_shortlist_caps_reads_at_ten` | with 11+ reads and the flag on, the menu is exactly 10 |
+| `test_ranked_shortlist_caps_the_menu_at_ten` | at least 10 allowed tools: at most 10; exactly 10 when no intent overflow |
+| `test_ranked_shortlist_intent_overflow_is_the_only_overflow` | intent/verify tools alone over 10 are all kept |
 | `test_ranked_shortlist_prefers_a_domain_matched_read` | a read whose domain matches an intent outranks an unrelated read |
 | `test_ranked_shortlist_is_deterministic` | same input, same order |
 | `test_search_recovers_a_read_cut_by_ranking` | the 11th read is found by query; no tool call |
 | `test_search_finds_a_tool_outside_the_shortlist` | query returns the hidden tool; no tool call |
+| `test_search_result_carries_the_call_contract` | the result includes the input schema and fits `MAX_RESULT_SHOWN` |
 | `test_search_refuses_when_the_flag_is_off` | `tool_search_enabled` check fails |
 | `test_search_is_limited_to_two_per_turn` | third search refused |
 | `test_search_never_returns_a_disallowed_tool` | `permissions.check_tool` filter |
-| `test_search_then_lookup_runs_the_read` | the hidden read executes; trace shows search then look_up |
+| `test_scorers_rank_a_shared_fixture_identically` | gateway and agent weights cannot drift |
+| `test_search_then_lookup_runs_the_read` | the hidden read executes, with arguments built from the search result alone |
 
 Extend `services/agent/tests/unit/agent/test_reads.py`:
 
@@ -1353,7 +1504,9 @@ Extend `services/agent/tests/unit/agent/test_reads.py`:
 
 Extend `services/agent/tests/unit/agent/test_planner.py`:
 
-- the `<tools>` JSON contains `tool_search: false` by default and `true` when enabled;
+- with the flag off, the `<tools>` JSON is byte-identical to today (no `tool_search`, `domains`, or
+  per-entry `domain` keys);
+- with the flag on, it contains `tool_search: true`, the domains tuple, and each entry's `domain`;
 - the system prompt bullet is present in the file and the rendered user prompt is unchanged
   otherwise;
 - prompt framing tests still pass (the new bullet adds no placeholder).
@@ -1366,7 +1519,8 @@ Extend `services/agent/tests/unit/agent/test_loop.py`:
 
 ### 8.8 Compatibility and regression
 
-- `services/tools/tests/test_mcp_stdio.py` passes with only the new domain assertion.
+- `services/tools/tests/test_mcp_stdio.py` passes with only the additive domain assertion (already
+  present since phase 2).
 - `services/tools/tests/test_authorization_matrix.py` passes.
 - `services/tools/tests/test_migrations.py` passes on fresh and upgraded schemas.
 - `services/agent/tests/unit/adapters/test_tools_catalog.py` passes.
@@ -1378,7 +1532,7 @@ Extend `services/agent/tests/unit/agent/test_loop.py`:
 
 ### 8.9 Manual and end-to-end
 
-After phase 5:
+After phase 5 (only if the deferred Code Mode ships):
 
 ```text
 cd services/tools
@@ -1405,18 +1559,19 @@ in the read result.
 
 ### 9.1 Order of operations
 
-1. Ship the migration and the derivation code. Existing rows are read correctly because derivation
-   happens when `domain_id` is `NULL`.
+1. Ship the migration and the derivation code (phase 2, done). Existing rows are read correctly
+   because derivation happens when `domain_id` is `NULL`.
 2. Run the tests on a copy of the real database.
-3. Optionally run the backfill:
+3. Optionally run the backfill, **only if its CLI shipped in phase 8**:
    ```text
    python -m tools_service.domains --database data/tools.sqlite3 --apply
    ```
+   It is optional: old rows derive correctly at read time without it.
 4. Verify the distribution:
    ```sql
    SELECT domain_id, COUNT(*) FROM publications WHERE status='published' GROUP BY domain_id;
    ```
-5. Only then enable `--domain` or `--code-mode` for a client.
+5. Only then enable `--domain` or `--code-mode` for a client (phases 4/5, both deferred by §14.9).
 
 ### 9.2 Backfill safety
 
@@ -1426,13 +1581,16 @@ in the read result.
 - If an artifact is missing or its spec was deleted, the row gets `general` and the report says
   `source=fallback`; the operator can republish or fix the label later.
 - The backfill is a CLI, not a startup hook, so a read-only deployment never writes unexpectedly.
+- A backfill write is indistinguishable from a normal publication write in the row itself, so there
+  is no separate "undo the backfill" action; setting `domain_id` back to `NULL` is a manual restore
+  and does not change tool behavior (read-time derivation takes over).
 
 ### 9.3 Area renames
 
 If the owner reorganizes areas, existing publications keep their persisted `domain_id` until they
-are republished or backfilled with a forced recompute. This is intentional: a published label should
-not change under a client's feet. Section 14.1 records the alternative (always derive at read time)
-and why the persisted value wins.
+are republished. The backfill only fills `NULL` rows; it cannot relabel an existing one, so there is
+no forced recompute. This is intentional: a published label should not change under a client's feet.
+Section 14.1 records the alternative (always derive at read time) and why the persisted value wins.
 
 ---
 
@@ -1445,16 +1603,16 @@ to those phases so an operator does not have to hold two sequences in their head
 
 | Rollout step | Plan phase | Gate |
 |---|---|---|
-| Docs only | 0, 1 | This plan and the concepts document approved |
-| Migration + derivation + metadata | 2 | Targeted and full tools tests green; existing `test_mcp_stdio.py` green |
+| Docs only | 0, 1 | Done (`3a769be`) |
+| Migration + derivation + metadata | 2 | Done (`3fe870a`, `fb8959c`); tools 774 passed, 1 pre-existing failure |
 | Gateway extraction, no new flags | 3 | Same behavior; full tools suite green |
-| `--domain` | 4 | One test client uses one domain; list/call behavior observed |
-| `--code-mode` | 5 | One internal client; read-only; no write allowed |
-| Agent domain metadata + ranking | 6 | `AGENT_TOOL_SEARCH=0`; catalog and shortlist tests green |
-| Agent `find_tools` + `FocusDomain` | 7 | One tenant in staging; traces show find then lookup; eval unchanged |
-| Backfill + dashboard badge + docs | 8 | Operator reviews the domain distribution |
+| `--domain` | 4 | Deferred by §14.9; enable only when a real client needs it |
+| `--code-mode` | 5 | Deferred by §14.9; read-only; no write allowed |
+| Agent domain metadata + ranking | 6 | `AGENT_TOOL_SEARCH=0`; catalog and shortlist tests green. Do not enable the flag until phase 7 is also present |
+| Agent `find_tools` + `FocusDomain` | 7 | Same deployable unit as phase 6; one tenant in staging; traces show find then lookup; eval unchanged |
+| Backfill + dashboard badge + docs | 8 | Operator reviews the domain distribution; `--domain` example only if phase 4 shipped |
 | Deferred work | 9 | Not in this branch |
-| Default changes | none | Not in this plan. Any default change needs a new review |
+| Default changes | phase 2 only | Additive domain keys and the `domain_id` column; everything in phases 4-8 is flag-gated. Any other default change needs a new review |
 
 ### 10.2 What to watch
 
@@ -1498,12 +1656,14 @@ Add log lines (structlog or the existing logger style) at these points:
 |---|---|---|
 | `mcp_gateway_start` | business_id, identity, production, domain, code_mode | credentials, customer values |
 | `mcp_gateway_list` | business_id, identity, domain, native_count, meta_count | tool arguments |
+| `mcp_gateway_domain_empty` | domain, known domain count | publication contents |
 | `mcp_code_mode_search` | query_length, domain, result_count, truncated | query text |
 | `mcp_code_mode_describe` | tool name, found | schema values (they are not secret, but no need) |
 | `mcp_code_mode_invoke` | tool name, read_only, status, execution_id | arguments, output |
-| `mcp_code_mode_refused` | tool name, code (`code_mode_read_only`), | arguments |
+| `mcp_code_mode_refused` | tool name, code (`code_mode_read_only`) | arguments |
 | `publication_domain_missing` | publication id, business id, artifact id | artifact content |
 | `publication_domain_stale` | publication id, stored domain, recomputed primary | artifact content |
+| `publication_domain_merged` | merged slug, kept label, merged label | artifact content |
 
 The existing execution audit already records `channel`, `publication_id`, `tool_name`, and the
 execution id. Code Mode uses `channel="mcp_code_mode"` so the two paths are distinguishable in the
@@ -1511,8 +1671,8 @@ audit.
 
 Ownership by phase, so no event is orphaned:
 
-- phase 2: `publication_domain_missing`, `publication_domain_stale`;
-- phase 3: `mcp_gateway_start`, `mcp_gateway_list`;
+- phase 2: `publication_domain_missing`, `publication_domain_stale`, `publication_domain_merged`;
+- phase 3: `mcp_gateway_start`, `mcp_gateway_list`, `mcp_gateway_domain_empty`;
 - phase 5: `mcp_code_mode_search`, `mcp_code_mode_describe`, `mcp_code_mode_invoke`,
   `mcp_code_mode_refused`, and the `channel="mcp_code_mode"` audit value;
 - phase 7: the agent side reuses `agent_steps`; no new event type.
@@ -1527,37 +1687,48 @@ to answer "is anyone using Code Mode?" and "did a domain filter hide a tool?".
 Each commit is small and green. Do not squash the phases; the history should show the migration, the
 gateway, and the agent change separately.
 
-### Phase 0 - Baseline
+### Phase 0 - Baseline (done)
 
-- Run the current tools and agent suites on the branch.
-- Record the counts in the phase evidence block.
-- Confirm `git status` shows only the known untracked artifacts.
+- Ran the current tools and agent suites on the branch.
+- Recorded the counts: tools `753 passed, 1 failed`; agent `4270 passed, 1 failed`.
+  Both failures pre-date this work: the tools route-count drift in `test_target_system.py`
+  (expects 23 routes, finds 25) and the old "Team" wording test in the agent. They are recorded,
+  not fixed.
+- `git status` showed only the known untracked artifacts.
 - No code change.
 
-### Phase 1 - Concepts and plan
+### Phase 1 - Concepts and plan (done)
 
-- Commit the two documents:
-  `docs(mcp): add domain separation concepts and plan`
+- Committed the two documents and the review file: `docs(mcp): add domain separation concepts and
+  plan` (`3a769be`).
 - No runtime change.
 
-### Phase 2 - Derive and persist publication domains
+### Phase 2 - Derive and persist publication domains (done)
 
 Files: `domains.py` (new; derivation only, no CLI), `publication.py`, `publishing.py`,
 `promotion.py`, `persistence/migrations/versions.py`, `test_migrations.py`, `test_domains.py`,
 `test_publication_domains.py`, `test_mcp_stdio.py` (the existing listing test gains the new
-`_meta.tools` assertion; no behavior change).
+`_meta.tools` assertion; no behavior change), `test_publication.py` and `test_production.py`
+(additive assertions).
 
-Commit: `feat(tools): derive and persist publication domains`
+Commits: `feat(tools): derive and persist publication domains` (`3fe870a`), followed by
+`fix(tools): keep the domain check off the artifact load path` (`fb8959c`) from the independent
+review.
 
-Exit criteria:
+Exit criteria, all met:
 
-- migration 11 applies to a fresh and an old database;
+- migration 11 applies to a fresh and an old database (`test_migrations.py`);
 - new publications have `domain_id` on both the sandbox and the promotion insert paths;
-- old publications derive a domain at read time;
+- old publications derive a domain at read time (unit and read-path tests);
 - `_meta.tools.domain` is on the wire;
 - existing MCP tests pass with only the new assertion.
 
+Evidence: tools `774 passed, 1 failed`; the failure is the phase-0 route-count drift. Agent suite
+unchanged (this phase does not touch it).
+
 ### Phase 3 - Extract the in-process gateway
+
+Not started. This is the next phase and needs explicit approval before code changes.
 
 Files: `mcp_gateway.py` (new), `mcp_server.py`, `test_mcp_gateway_stdio.py` (the
 "no flags is unchanged" and domain grouping cases).
@@ -1571,7 +1742,7 @@ Exit criteria:
 - the real stdio test passes;
 - the gateway has no executor access.
 
-### Phase 4 - Add the `--domain` filter
+### Phase 4 - Add the `--domain` filter (deferred by §14.9; ship when a client needs it)
 
 Files: `mcp_server.py`, `publication.py`, `service.py`, gateway tests.
 
@@ -1584,7 +1755,7 @@ Exit criteria:
 - identity and publication checks are unchanged;
 - no domain at startup is a valid empty state.
 
-### Phase 5 - Add opt-in Code Mode
+### Phase 5 - Add opt-in Code Mode (deferred by §14.9; ship when a client needs it)
 
 Files: `mcp_gateway.py`, `mcp_server.py`, `config.py`, `test_mcp_gateway_stdio.py`,
 `test_authorization_matrix.py`, `Docs/reports/security_v5/authorization_matrix.md` (additive rows
@@ -1637,8 +1808,8 @@ Exit criteria:
 ### Phase 8 - Backfill, dashboard badge, docs
 
 Files: the CLI entry point added to `domains.py` (the derivation module itself lands in phase 2),
-`api/artifacts.py`, the artifact/business-tools page, README/integration docs,
-`tools.domains.example.json` (show `--domain` in it).
+`api/artifacts.py`, the artifact/business-tools page, README/integration docs, and (only if phase 4
+shipped) `tools.domains.example.json` showing `--domain`.
 
 Commit: `chore(tools): backfill publication domains and document the rollout`
 
@@ -1666,29 +1837,39 @@ Write down, but do not implement:
 
 ## 13. Acceptance criteria
 
-The work is complete when all of the following are true:
+The active deliverable (phases 2, 3, 6, 7, 8) is complete when all of the following are true:
 
-1. `python -m tools_service.mcp_server --business-id <id> --identity <name>` behaves exactly as at
-   `c1fb4d5`: same tool list, same calls, same errors, same audit channel.
+1. `python -m tools_service.mcp_server --business-id <id> --identity <name>` returns the same tool
+   names, the same calls, the same errors and the same audit channel as at `c1fb4d5`. The one allowed
+   difference is additive: `_meta.tools` gains the four domain keys (§10.3). Pin the baseline with a
+   frozen expected list in the test, not with a prose claim.
 2. `services/agent/config/tools.example.json` loads unchanged and every existing agent integration
    test passes.
 3. Every new publication has a non-empty `domain_id`; every old publication derives one at read
    time; the backfill is idempotent.
 4. `_meta.tools` carries `domain`, `domain_label`, `domain_source`, and `domains`.
-5. On the stdio fixture with 30 published tools across 3 domains, `--domain orders` lists exactly
-   the orders count the fixture asserts, and a call for a tool of another domain returns
-   `tool_not_published` with the scope named in the message, sending no request.
-6. `--code-mode` lists the native tools plus exactly three meta-tools; `search_tools` and
-   `describe_tool` are read-only; `invoke_tool` refuses writes before any request and routes reads
-   through `invoke_published`. A forged `annotations` or `_meta` in the request changes nothing.
-7. With `AGENT_TOOL_SEARCH=0`, the agent's shortlist, menu, and move set are exactly the old ones
+5. With `AGENT_TOOL_SEARCH=0`, the agent's shortlist, menu, and move set are exactly the old ones
    for an 11+ tool tenant (the test asserts the exact old list, not a size).
-8. With `AGENT_TOOL_SEARCH=1` on an 11+ tool tenant, the menu is exactly 10, a read outside it is
-   returned by `find_tools`, and a `LookUp` on that name passes every existing check and reads.
-9. The tools service, agent, migration, stdio, authorization, and prompt-framing suites are green.
-10. `tool_generation_mcp/` is untouched, and the known untracked user artifacts are not committed.
-11. No new network listener, child process, arbitrary code execution, or write path exists.
-12. The docs state clearly that a domain is a label, not an authorization boundary.
+6. With `AGENT_TOOL_SEARCH=1` on a fixture with at least 11 allowed tools, the menu is exactly 10
+   unless intent/verify tools alone overflow it, a read outside it is returned by `find_tools` with
+   its input schema, and a `LookUp` built from that result passes every existing check and reads.
+7. The tools service, agent, migration, stdio, authorization, and prompt-framing suites are green.
+8. `tool_generation_mcp/` is untouched; the repository-root `redteam_*.json` / `scan.json`,
+   `Docs/reports/george_weekly/`, and the delivered V4/V5 ZIPs and reports are untouched and not
+   committed.
+9. No new network listener, child process, arbitrary code execution, or write path exists.
+10. The docs state clearly that a domain is a label, not an authorization boundary.
+
+Deferred with phases 4 and 5 (only when a real client needs them):
+
+11. On the stdio fixture with 30 published tools across 3 domains, `--domain orders` lists exactly
+    the orders count the fixture asserts, and a call for a tool of another domain returns
+    `tool_not_published` with the scope named in the message, sending no request.
+12. `--code-mode` lists the native tools plus exactly three meta-tools; `search_tools` and
+    `describe_tool` are read-only; `invoke_tool` refuses writes before any request and routes reads
+    through `invoke_published`, recording `channel="mcp_code_mode"`. A forged `annotations` or
+    `_meta` in the request changes nothing; a native `tool_not_published` is an `MCPError` while a
+    meta-tool one is a rejected envelope.
 
 ---
 
@@ -1699,9 +1880,10 @@ the plan is executable as written; an answer that changes a default changes the 
 whole plan. Before the owning phase starts, its decision is recorded here as `Decided: <answer>`, and
 a phase whose decision is still unanswered **must not start** with its default silently in place.
 
-Status of each item: 14.2-14.6 are **open** (proposed defaults in force until answered); 14.1 and
-14.9 were **decided 2026-12-01** as proposed; 14.7 is **decided** (Fork 2, out of scope); 14.8 is
-**decided** (no model-backed specialists in this plan).
+Status of each item: 14.2 and 14.6 were **decided 2026-12-01** by phase 2 as proposed; 14.1 and
+14.9 were **decided 2026-12-01** as proposed; 14.3-14.5 stay **open** (proposed defaults in force
+until their phase starts); 14.7 is **decided** (Fork 2, out of scope); 14.8 is **decided** (no
+model-backed specialists in this plan).
 
 ### 14.1 Primary domain vs all domains (phase 2) - DECIDED
 
@@ -1716,13 +1898,15 @@ time; list a multi-domain tool in each domain for discovery.
   change. Label stability and membership stability are different properties. If an owner needs both,
   switch to the alternative and store the list.
 
-### 14.2 Saved area names vs raw tags (phase 2)
+### 14.2 Saved area names vs raw tags (phase 2) - DECIDED
 
-- **Proposed:** use the saved `spec_areas` area name when it exists; otherwise use the API's own
-  tag/path label; otherwise `general`.
+**Decided 2026-12-01:** use the saved `spec_areas` area name when it exists; otherwise use the API's
+own tag/path label; otherwise `general`. `domain_source` reports `areas` only when every resolved
+name came from the saved row, otherwise `tags` as soon as any step fell back.
+
 - **Alternative:** always use the raw tag, even when the owner named the area.
 - **Why the default:** the owner's area name is the language the dashboard already shows. The raw
-  tag is the fallback, not the primary.
+  tag is the fallback, not the primary. Phase 2 implements this in `domains.for_content`.
 
 ### 14.3 Writes through `invoke_tool` (phase 5)
 
@@ -1749,12 +1933,14 @@ time; list a multi-domain tool in each domain for discovery.
 - **Why the default:** the first migration should be small and testable on its own. The UI is not on
   the safety path.
 
-### 14.6 Domain slug collisions (phase 2)
+### 14.6 Domain slug collisions (phase 2) - DECIDED
 
-- **Proposed:** merge names that slug to the same ID; keep the first label; log a warning.
+**Decided 2026-12-01:** merge names that slug to the same ID; keep the first step-order label; log
+`publication_domain_merged`.
+
 - **Alternative:** append `-2`, `-3`.
-- **Why the default:** a merged domain is easier to explain than a hidden duplicate. The warning
-  lets the owner rename an area if the merge is wrong.
+- **Why the default:** a merged domain is easier to explain than a hidden duplicate. The event lets
+  the owner rename an area if the merge is wrong. Phase 2 implements this in `domains.slug`/pairing.
 
 ### 14.7 Knowledge as an MCP domain (decided, not an open question)
 
@@ -1814,7 +2000,8 @@ operation is tagged `support`, which no saved area mentions. Derivation:
 - `s1` -> group `orders` -> area `Orders` -> slug `orders`, source `areas`.
 - `s2` -> group `support` -> no saved area -> label `Support` -> slug `support`, source `tags`.
 - `domain_id = "orders"`, `domain_label = "Orders"`, `domains = ("orders", "support")`,
-  `domain_source = "areas"`.
+  `domain_source = "tags"` (tool-wide: one step fell back to a tag, so the whole derivation is
+  `tags`).
 - `--domain orders` lists it; `--domain support` lists it too because `domains` contains `support`.
 - `--domain billing` does not list it.
 

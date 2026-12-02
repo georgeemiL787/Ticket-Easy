@@ -114,6 +114,7 @@ class TurnContext:
     errors: list[str] = field(default_factory=list)
     evidence: list[EvidenceRef] = field(default_factory=list)  # policy passages retrieved this turn
     evidence_empty_reason: str | None = None
+    focus_domain: str | None = None  # a domain the planner focused on this turn (a view filter, never a gate)
 
 
 def locale_of(ctx: TurnContext) -> Locale:

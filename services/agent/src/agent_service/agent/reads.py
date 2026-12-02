@@ -29,6 +29,8 @@ from agent_service.domain.agent import (
     ActionMenuEntry,
     AgentView,
     CheckRecord,
+    FindTools,
+    FocusDomain,
     LookUp,
     OrderBrief,
     PassageBrief,
@@ -59,6 +61,15 @@ RANK_OVERLAP = 15
 RANK_DOMAIN = 8
 RANK_READ = 5
 RANK_VERIFY = 2
+TOOL_SEARCH_LIMIT = 12  # the most tools one find_tools result lists
+MAX_SEARCH_DESCRIPTION = 120  # a found tool's description is capped so a full result fits the planner's view
+MAX_SEARCH_RESULT = 1200  # the same budget as planner.MAX_RESULT_SHOWN (a test keeps them together)
+SEARCH_NAME = 15  # find_tools weights: a query token in the name, title, description, capability or domain
+SEARCH_TITLE = 8
+SEARCH_DESCRIPTION = 2
+SEARCH_LABEL = 5  # a token in the capability or the domain counts once
+SEARCH_EXACT = 100  # the whole name, or its beginning, is the query
+SEARCH_PREFIX = 60
 ORDER_FIELDS = ("order_id", "order_status", "placed_at", "delivered_at", "expected_delivery_date", "order_total")
 
 
@@ -351,12 +362,95 @@ def domains_of(tools: dict[str, ToolSpec]) -> tuple[str, ...]:
     return tuple(sorted({t.domain or "general" for t in tools.values()}))
 
 
+def _rank_tools(tools: list[ToolSpec], query: str) -> list[ToolSpec]:
+    """The find_tools order: a deterministic match of the query's words against each tool's labels.
+
+    No model call and no stemming. The whole name (or its beginning) wins; then each query word found in the name,
+    title, description, capability or domain adds its field's weight. The name breaks a tie.
+    """
+    words = _words(query)
+    needle = normalize(query).strip()
+    if not words and not needle:
+        return sorted(tools, key=lambda t: t.name)
+
+    def score(tool: ToolSpec) -> int:
+        name = normalize(tool.name)
+        score = 0
+        if needle and name == needle:
+            score += SEARCH_EXACT
+        elif needle and name.startswith(needle):
+            score += SEARCH_PREFIX
+        score += SEARCH_NAME * len(_words(tool.name) & words)
+        score += SEARCH_TITLE * len(_words(tool.title) & words)
+        score += SEARCH_DESCRIPTION * len(_words(tool.description) & words)
+        score += SEARCH_LABEL * len((_words(tool.capability) | _words(tool.domain)) & words)
+        return score
+
+    return sorted(tools, key=lambda t: (-score(t), t.name))
+
+
+async def find_tools(ctx: TurnContext, move: FindTools) -> ReadResult:
+    """List the published tools whose labels match the query; metadata only, never a tool call or customer data."""
+    from agent_service.turn.stages import _tools  # imported here: stages imports the agent module through the pipeline
+
+    tools = await _tools(ctx)
+    if tools is None:
+        return ReadResult("the shop's tool list is not available")
+    allowed = [t for t in tools.values() if permissions.check_tool(ctx.tenant, t).allowed]
+    ranked = _rank_tools(allowed, move.query)
+    shown = [
+        {
+            "name": t.name,
+            "title": t.title,
+            "description": (t.description or "")[:MAX_SEARCH_DESCRIPTION],
+            "kind": "read" if t.operation_kind == "read" else "write",
+            "domain": t.domain or "general",
+            "arguments": t.input_schema,
+        }
+        for t in ranked[:TOOL_SEARCH_LIMIT]
+    ]
+    # Keep the whole result inside the planner's view: a cut JSON is worse than an honest "truncated".
+    while len(shown) > 1 and len(_search_result(shown, len(ranked))) > MAX_SEARCH_RESULT:
+        shown.pop()
+    return ReadResult(_search_result(shown, len(ranked)))
+
+
+def _search_result(shown: list[dict[str, Any]], total: int) -> str:
+    return json.dumps(
+        {"tools": shown, "total": total, "truncated": total > len(shown)}, ensure_ascii=False, default=str
+    )
+
+
+async def focus_domain(ctx: TurnContext, move: FocusDomain) -> ReadResult:
+    """Narrow this turn's menu to one domain and list its tools by name and title (no arguments, no descriptions)."""
+    from agent_service.turn.stages import _tools  # imported here: stages imports the agent module through the pipeline
+
+    tools = await _tools(ctx)
+    if tools is None:
+        return ReadResult("the shop's tool list is not available")
+    allowed = [t for t in tools.values() if permissions.check_tool(ctx.tenant, t).allowed]
+    in_domain = [t for t in allowed if (t.domain or "general") == move.domain]
+    if not in_domain:
+        available = ", ".join(domains_of({t.name: t for t in allowed})) or "none"
+        return ReadResult(
+            "refused",
+            None,
+            [_check("domain_has_tools", False, f"{move.domain!r} has no allowed tool (available: {available})")],
+        )
+    ctx.focus_domain = move.domain
+    listing = [{"name": t.name, "title": t.title} for t in sorted(in_domain, key=lambda t: t.name)]
+    return ReadResult(json.dumps({"domain": move.domain, "tools": listing}, ensure_ascii=False, default=str))
+
+
 async def build_view(ctx: TurnContext, refused: str | None, moves: list[Any]) -> AgentView:
     """Everything the planner may see this ask, built by code with personal values hidden."""
     from agent_service.turn.stages import _tools  # imported here: stages imports the agent module through the pipeline
 
     session, reading = ctx.session, ctx.understanding
     tools = await _tools(ctx) or {}
+    shortlist = _shortlist(tools, ctx)
+    if ctx.focus_domain:  # a view filter only: look_up still checks publication, permission and identity
+        shortlist = [t for t in shortlist if (t.domain or "general") == ctx.focus_domain]
     menu = [
         ToolMenuEntry(
             name=t.name,
@@ -365,7 +459,7 @@ async def build_view(ctx: TurnContext, refused: str | None, moves: list[Any]) ->
             domain=t.domain or "general",
             arguments=t.input_schema,
         )
-        for t in _shortlist(tools, ctx)
+        for t in shortlist
     ]
     actions = [
         ActionMenuEntry(intent=name, description=spec.description)

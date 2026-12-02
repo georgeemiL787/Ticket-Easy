@@ -6,6 +6,8 @@ clears a safety flag and never skips a gate (CLAUDE.md rule 1). The menu:
 
 - LookUp(tool, arguments)        read something from the shop (an order, a customer's orders);
 - SearchPolicy(query)            find policy passages for a question;
+- FindTools(query)               find a published tool the capped menu left out (metadata only, never runs it);
+- FocusDomain(domain)            narrow the next menu to one published domain (a view concern, never a gate);
 - ProposeAction(intent, arguments)  start an action (cancel, return, refund ...): it still goes through every gate;
 - AskCustomer(question_key, slot, options)  ask for a missing detail or a choice;
 - HandOver(reason, tried)        give the conversation to a person, with what was tried first;
@@ -51,6 +53,22 @@ class SearchPolicy(FrozenModel):
     query: str = Field(min_length=1, max_length=MAX_ARGUMENT_CHARS)
 
 
+class FindTools(FrozenModel):
+    """Find a published tool by what it does, when the capped menu does not show it. Lists metadata only."""
+
+    kind: Literal["find_tools"] = "find_tools"
+    why: str = Field(default="", max_length=300)
+    query: str = Field(min_length=1, max_length=200)
+
+
+class FocusDomain(FrozenModel):
+    """Narrow the next menu to one published domain (a view concern: look_up still checks every gate)."""
+
+    kind: Literal["focus_domain"] = "focus_domain"
+    domain: str = Field(min_length=1, max_length=64)
+    why: str = Field(default="", max_length=300)
+
+
 class ProposeAction(FrozenModel):
     kind: Literal["propose_action"] = "propose_action"
     why: str = Field(default="", max_length=300)
@@ -79,7 +97,7 @@ class Reply(FrozenModel):
     plan: ReplyPlan
 
 
-AnyMove = LookUp | SearchPolicy | ProposeAction | AskCustomer | HandOver | Reply
+AnyMove = LookUp | SearchPolicy | FindTools | FocusDomain | ProposeAction | AskCustomer | HandOver | Reply
 Move = Annotated[AnyMove, Field(discriminator="kind")]
 MOVE_ADAPTER: TypeAdapter[AnyMove] = TypeAdapter(Move)
 ENDS_THE_TURN = (AskCustomer, HandOver, Reply)  # these end the turn; the others are worked and the loop goes on

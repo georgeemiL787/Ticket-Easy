@@ -18,6 +18,13 @@ Moves (field "kind"):
 - {"kind": "look_up", "tool": "<read tool from <tools>>", "arguments": {...}, "why": "..."} reads from the shop.
   An order number must be one the customer wrote. If the customer is not verified yet, code asks for the phone first.
 - {"kind": "search_policy", "query": "<the question in plain English>", "why": "..."} finds policy passages.
+- {"kind": "find_tools", "query": "<what you are looking for>", "why": "..."} lists published read tools by name or
+  description when the one you need is not in <tools> (only when <tools> says tool_search is true). Then look up one of
+  the read results. A result with kind "write" is reached through its action intent, not a look-up. Find tools only
+  lists tools; it never runs one.
+- {"kind": "focus_domain", "domain": "<one of the domains in <tools>>", "why": "..."} narrows the next menu to that
+  domain (only when <tools> says tool_search is true), so a domain the menu left out can be seen. Then look up or
+  propose one of its tools.
 - {"kind": "propose_action", "intent": "<action intent from <tools>>", "arguments": {...}, "why": "..."} starts an
   action (cancel, return, refund, exchange, address change, voucher, complaint). Code runs EVERY check and asks the
   customer to confirm; you never execute anything. Give only details the customer wrote (order number, an amount, an

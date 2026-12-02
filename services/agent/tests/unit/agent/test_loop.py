@@ -13,6 +13,8 @@ from agent_service.container import Container
 from agent_service.domain.agent import (
     AgentPlan,
     AskCustomer,
+    FindTools,
+    FocusDomain,
     HandOver,
     LookUp,
     PlanStep,
@@ -368,3 +370,54 @@ async def test_an_acknowledgement_is_closed_kindly_without_calling_the_orchestra
     assert (await trace_of(c)).decision_reason == "small talk (acknowledgement)"
     arabic = await orch(c, picker).handle_turn(T, "conv-ack-ar", "ماشي")
     assert picker.views == [] and arabic.decision is Decision.ANSWER
+
+
+# ---- the opt-in tool search and domain focus (phase 7) ----
+
+
+def checks_of(step: Any) -> dict[str, bool]:
+    return {check.name: check.passed for check in step.checks}
+
+
+async def test_find_tools_is_refused_when_the_flag_is_off(c: Container) -> None:
+    picker = ScriptedPlanner(FindTools(query="refund"), GREETING)
+    reply = await orch(c, picker).handle_turn(T, C, "I need help")
+    trace = await trace_of(c)
+    assert reply.decision is Decision.ANSWER
+    first = trace.agent_steps[0]
+    assert first.move["kind"] == "find_tools" and checks_of(first)["tool_search_enabled"] is False
+    assert "tool search is switched off" in picker.views[1].refused
+
+
+async def test_find_tools_can_run_twice_then_a_third_is_refused(c: Container) -> None:
+    picker = ScriptedPlanner(FindTools(query="refund"), FindTools(query="order"), FindTools(query="cancel"), GREETING)
+    reply = await orch(c, picker, tool_search=True).handle_turn(T, C, "I need help")
+    trace = await trace_of(c)
+    assert reply.decision is Decision.ANSWER
+    searches = [s for s in trace.agent_steps if s.move["kind"] == "find_tools"]
+    assert [checks_of(s).get("tool_search_limit") for s in searches] == [True, True, False]
+
+
+async def test_a_repeated_find_tools_is_refused_by_not_done_before(c: Container) -> None:
+    picker = ScriptedPlanner(FindTools(query="refund"), FindTools(query="refund"), GREETING)
+    await orch(c, picker, tool_search=True).handle_turn(T, C, "I need help")
+    trace = await trace_of(c)
+    second = [s for s in trace.agent_steps if s.move["kind"] == "find_tools"][1]
+    assert checks_of(second)["not_done_before"] is False
+    assert "already made" in second.result
+
+
+async def test_focus_domain_is_refused_when_the_flag_is_off(c: Container) -> None:
+    picker = ScriptedPlanner(FocusDomain(domain="general"), GREETING)
+    await orch(c, picker).handle_turn(T, C, "I need help")
+    first = (await trace_of(c)).agent_steps[0]
+    assert checks_of(first)["tool_domains_enabled"] is False
+
+
+async def test_an_unknown_focus_domain_is_refused_and_names_the_available_ones(c: Container) -> None:
+    picker = ScriptedPlanner(FocusDomain(domain="billing"), GREETING)
+    await orch(c, picker, tool_search=True).handle_turn(T, C, "I need help")
+    trace = await trace_of(c)
+    first = trace.agent_steps[0]
+    problem = next(check for check in first.checks if not check.passed)
+    assert problem.name == "domain_is_published" and "general" in problem.reason

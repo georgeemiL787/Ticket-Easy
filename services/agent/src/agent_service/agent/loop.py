@@ -40,6 +40,8 @@ from agent_service.domain.agent import (
     AnyMove,
     AskCustomer,
     CheckRecord,
+    FindTools,
+    FocusDomain,
     HandOver,
     LookUp,
     MoveProposal,
@@ -126,16 +128,32 @@ def _reply_checks(ctx: TurnContext, move: Reply) -> list[CheckRecord]:
     return checks
 
 
-def check_move(ctx: TurnContext, move: AnyMove, seen: set[str]) -> list[CheckRecord]:
+def check_move(ctx: TurnContext, move: AnyMove, seen: set[str], domains: tuple[str, ...] = ()) -> list[CheckRecord]:
     """The checks code makes on a move before it runs, one record each. (The read moves make more while they run.)"""
     checks = [_check("on_the_menu", True)]
     composer, locale = default_composer(), locale_of(ctx)
     if isinstance(move, LookUp | ProposeAction):
         size = len(json.dumps(move.arguments, default=str))
         checks.append(_check("arguments_fit", size <= MAX_ARGUMENT_CHARS, f"arguments are {size} characters long"))
-    if isinstance(move, LookUp | SearchPolicy | Reply):
+    if isinstance(move, LookUp | SearchPolicy | FindTools | Reply):
         again = _fingerprint(move) in seen
         checks.append(_check("not_done_before", not again, "the same move with the same content was already made"))
+    if isinstance(move, FindTools):
+        checks.append(_check("tool_search_enabled", ctx.deps.tool_search, "tool search is switched off"))
+        used = sum(1 for r in ctx.agent_steps if r.move.get("kind") == "find_tools")
+        checks.append(_check("tool_search_limit", used < 2, "tool search was already used twice this turn"))
+    if isinstance(move, FocusDomain):
+        enabled = ctx.deps.tool_search
+        checks.append(_check("tool_domains_enabled", enabled, "the domain focus is switched off"))
+        if enabled:
+            available = ", ".join(domains) or "none"
+            checks.append(
+                _check(
+                    "domain_is_published",
+                    move.domain in domains,
+                    f"{move.domain!r} is not a published domain (available: {available})",
+                )
+            )
     if isinstance(move, ProposeAction):
         spec = ctx.tenant.intents.get(move.intent)
         ok = spec is not None and spec.kind == "action"
@@ -271,6 +289,10 @@ async def _work(ctx: TurnContext, move: AnyMove) -> agent_reads.ReadResult:
         return await agent_reads.look_up(ctx, move)
     if isinstance(move, SearchPolicy):
         return await agent_reads.search_policy(ctx, move)
+    if isinstance(move, FindTools):
+        return await agent_reads.find_tools(ctx, move)
+    if isinstance(move, FocusDomain):
+        return await agent_reads.focus_domain(ctx, move)
     if isinstance(move, ProposeAction):
         return await agent_actions.propose_action(ctx, move)  # the whole gate order of actions.py decides
     composer, locale = default_composer(), locale_of(ctx)
@@ -394,7 +416,7 @@ async def _loop(ctx: TurnContext) -> Step:
             ctx.agent_steps.append(_record(None, "", checks, "refused", started))
             refused, refused_in_a_row = "that is not a move of the menu", refused_in_a_row + 1
         else:
-            checks = check_move(ctx, move, seen)
+            checks = check_move(ctx, move, seen, view.domains)
             if isinstance(move, HandOver) and deps.reviewer is not None and blocks_handover(move, watch):
                 reason = "the reviewer: say what was tried before handing over"
                 checks.append(CheckRecord(name="handover_lists_what_was_tried", passed=False, reason=reason))

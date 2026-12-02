@@ -1,10 +1,11 @@
 """The planner's model call: what it is shown (redacted), how its JSON answer is read, the repair, the prompt."""
 
+import json
 from typing import Any
 
 import pytest
 
-from agent_service.agent.planner import PROMPT, LLMPlanner, UnusableAnswer, parse_answer
+from agent_service.agent.planner import PROMPT, SCHEMA_HINT, LLMPlanner, UnusableAnswer, parse_answer
 from agent_service.container import Container
 from agent_service.domain.agent import (
     AgentStepRecord,
@@ -138,14 +139,56 @@ def test_the_prompt_has_the_rules_the_menu_and_eight_worked_examples() -> None:
         "tool_result",
     ):
         assert must in prompt.system, must
-    for kind in ("look_up", "search_policy", "propose_action", "ask_customer", "hand_over", "reply"):
+    for kind in (
+        "look_up",
+        "search_policy",
+        "find_tools",
+        "focus_domain",
+        "propose_action",
+        "ask_customer",
+        "hand_over",
+        "reply",
+    ):
         assert f'"kind": "{kind}"' in prompt.system, kind
     examples = [line for line in prompt.system.splitlines() if line[:3].strip().rstrip(".").isdigit()]
     assert len(examples) == 8
     assert "الاوردر بتاعي" in prompt.system and "feen el order NS-20877" in prompt.system  # Arabic and Arabizi
     assert "w how long does a refund take" in prompt.system  # a two-request message
     assert "no_evidence_count" in prompt.system  # a "not found" policy result
+    assert "tool_search" in prompt.system and "never runs one" in prompt.system  # the search move's gate
     assert "{{" not in prompt.system  # no placeholder left unfilled in the system text
+
+
+def test_the_tools_json_is_byte_identical_when_tool_search_is_off() -> None:
+    menu = [
+        ToolMenuEntry(
+            name="get_order", description="Read an order", kind="read", domain="orders", arguments={"type": "object"}
+        )
+    ]
+    user = LLMPlanner(FakeLLM(GOOD)).user_prompt(view(tools=menu))
+    expected = json.dumps(
+        {
+            "read_and_write_tools": [
+                {"name": "get_order", "kind": "read", "description": "Read an order", "arguments": {"type": "object"}}
+            ],
+            "action_intents": [],
+        },
+        ensure_ascii=False,
+    )
+    assert expected in user  # no tool_search, domains or per-entry domain keys
+    assert '"tool_search"' not in user and '"domains"' not in user and '"domain"' not in user
+
+
+def test_the_tools_json_carries_the_domains_when_tool_search_is_on() -> None:
+    menu = [
+        ToolMenuEntry(
+            name="get_order", description="Read an order", kind="read", domain="orders", arguments={"type": "object"}
+        )
+    ]
+    user = LLMPlanner(FakeLLM(GOOD)).user_prompt(view(tools=menu, tool_search=True, domains=("orders", "refunds")))
+    assert '"tool_search": true' in user
+    assert '"domains": ["orders", "refunds"]' in user
+    assert '"domain": "orders"' in user
 
 
 async def test_the_whole_thing_end_to_end_with_a_scripted_model(c: Container) -> None:
@@ -173,3 +216,7 @@ async def test_the_whole_thing_end_to_end_with_a_scripted_model(c: Container) ->
     assert isinstance(parse_answer({"move": {"kind": "search_policy", "query": "x"}}).move, SearchPolicy)
     assert isinstance(parse_answer({"move": {"kind": "look_up", "tool": "t"}}).move, LookUp)
     assert isinstance(parse_answer({"move": {"kind": "ask_customer", "question_key": "ask_phone"}}).move, AskCustomer)
+
+
+def test_the_planner_schema_hint_is_unchanged_by_tool_search() -> None:
+    assert SCHEMA_HINT == {"plan": [{"text": "step", "status": "open|done|dropped"}], "move": {"kind": "reply"}}

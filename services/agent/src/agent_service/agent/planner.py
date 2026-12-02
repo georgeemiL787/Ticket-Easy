@@ -15,7 +15,15 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from agent_service.domain.agent import AgentPlan, AgentStepRecord, AgentView, MoveProposal, PlanStep, parse_move
+from agent_service.domain.agent import (
+    AgentPlan,
+    AgentStepRecord,
+    AgentView,
+    MoveProposal,
+    PlanStep,
+    ToolMenuEntry,
+    parse_move,
+)
 from agent_service.observability import get_langfuse, get_logger, mask_pii
 from agent_service.ports import LLMClient
 from agent_service.understanding.ai_reader import PromptTemplate, Structural, frame_safe
@@ -57,6 +65,19 @@ def _move_line(number: int, record: AgentStepRecord, tags: frozenset[str]) -> st
     return f"{number}. {shown} -> {outcome}\n<tool_result>{result}</tool_result>"
 
 
+def _tool_entry(tool: ToolMenuEntry, show_domain: bool) -> dict[str, Any]:
+    """One menu entry as the planner sees it; the domain label appears only when tool search is on."""
+    entry: dict[str, Any] = {
+        "name": tool.name,
+        "kind": tool.kind,
+        "description": tool.description,
+        "arguments": tool.arguments,
+    }
+    if show_domain:
+        entry["domain"] = tool.domain
+    return entry
+
+
 class LLMPlanner:
     def __init__(self, llm: LLMClient, prompt: PromptTemplate | None = None) -> None:
         self._llm = llm
@@ -92,10 +113,11 @@ class LLMPlanner:
             verified["already_told_to_the_customer_this_turn"] = view.told_already
         if view.refused:
             verified["last_move_refused_because"] = view.refused
-        tools = [
-            {"name": t.name, "kind": t.kind, "description": t.description, "arguments": t.arguments} for t in view.tools
-        ]
+        tools = [_tool_entry(t, view.tool_search) for t in view.tools]
         actions = [{"intent": a.intent, "description": a.description} for a in view.actions]
+        payload: dict[str, Any] = {"read_and_write_tools": tools, "action_intents": actions}
+        if view.tool_search:
+            payload.update(tool_search=True, domains=list(view.domains))
         plan = json.dumps(view.plan.model_dump(), ensure_ascii=False) if view.plan else "(no plan yet)"
         moves = (
             "\n".join(_move_line(i, r, self._prompt.tags) for i, r in enumerate(view.moves, start=1)) or "(none yet)"
@@ -108,7 +130,7 @@ class LLMPlanner:
             verified=json.dumps(verified, ensure_ascii=False),
             plan=plan,
             moves=Structural(moves),
-            tools=json.dumps({"read_and_write_tools": tools, "action_intents": actions}, ensure_ascii=False),
+            tools=json.dumps(payload, ensure_ascii=False),
         )
 
     async def next_move(self, view: AgentView) -> MoveProposal:

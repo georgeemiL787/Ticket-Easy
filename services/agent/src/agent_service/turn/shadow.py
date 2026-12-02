@@ -93,7 +93,7 @@ async def run_shadow(ctx: TurnContext) -> str:
             elif isinstance(proposal, AgentPlan):
                 plan, proposal = proposal, None
             move: AnyMove | None = parse_move(proposal) if isinstance(proposal, dict) else proposal
-            checks = check_move(copy, move, set()) if move is not None else []
+            checks = check_move(copy, move, set(), view.domains) if move is not None else []
     except Exception as exc:  # shadow must never disturb the real turn
         ctx.shadow_error = type(exc).__name__
         log.warning("shadow_failed", reason=type(exc).__name__)

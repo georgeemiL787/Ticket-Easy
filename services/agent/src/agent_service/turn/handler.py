@@ -47,7 +47,7 @@ from agent_service.turn.context import MAX_QUEUED_RUNS, Deps, Handler, PlannedIn
 from agent_service.turn.pipeline import run_turn
 from agent_service.turn.stages import handoff_handler, smalltalk_handler
 from agent_service.understanding.rules import NLU, RuleBasedNLU
-from agent_service.observability import get_langfuse, mask_pii, get_logger
+from agent_service.observability import get_langfuse, mask_pii, get_logger, normalize_tenant_id, tenant_display_name, hash_user_id, get_tenant_client
 from langfuse import observe, propagate_attributes
 
 log = get_logger(__name__)
@@ -161,54 +161,56 @@ class Orchestrator:
         the fresh session; a second conflict is raised to the caller. Nothing is stored for a failed attempt."""
         tenant = self._tenants.get(tenant_id)
         
-        # Set trace attributes if Langfuse is enabled
         if get_langfuse():
             try:
-                import hashlib
                 import os
-                
-                # Anonymize user_id
-                user_id = hashlib.sha256(conversation_id.encode()).hexdigest()[:16]
-                
-                # Base tags
-                tags = ["ticket-easy", tenant_id, channel]
-                
-                # Add extra tags from env or header (for redteam, etc.)
+
+                tenant_slug = normalize_tenant_id(tenant_id)
+                tenant_name = tenant_display_name(tenant_slug)
+
+                # Tenant-scoped session and user IDs prevent cross-tenant collisions
+                scoped_session_id = f"{tenant_slug}:{conversation_id}"
+                scoped_user_id = hash_user_id(conversation_id, tenant_slug)
+
+                # Tags: fixed label + tenant tag + channel; redteam/extra tags appended if set
+                tags = ["ticket-easy", f"tenant:{tenant_slug}", channel]
                 extra_tags_env = os.getenv("LANGFUSE_EXTRA_TAGS", "")
                 if extra_tags_env:
                     tags.extend(t.strip() for t in extra_tags_env.split(",") if t.strip())
-                
-                # Propagate attributes to all child spans
+
+                # Phase 2: per-tenant project routing (off by default; LANGFUSE_TENANT_ROUTING=1 enables it).
+                # SDK limitation: the @observe decorator on this method uses the global client and cannot
+                # be redirected per-request. Per-tenant routing only affects manual span updates below
+                # (client.update_current_span). The root agent_turn span always goes to the shared project.
+                tenant_client = get_tenant_client(tenant_slug)
+
                 with propagate_attributes(
-                    session_id=conversation_id,
-                    user_id=user_id,
+                    session_id=scoped_session_id,
+                    user_id=scoped_user_id,
                     tags=tags,
                     metadata={
-                        "tenant_id": tenant_id,
+                        "tenant_id": tenant_slug,
+                        "tenant_name": tenant_name,
                         "channel": channel,
-                    }
+                    },
                 ):
-                    # Update current span with masked input
                     from langfuse import get_client
-                    client = get_client()
+                    client = tenant_client if tenant_client is not None else get_client()
                     client.update_current_span(
                         name="agent_turn",
                         input={"message": mask_pii(text)},
                     )
-                    
-                    # Run the turn
+
                     try:
                         result = await run_turn(self._deps, tenant, conversation_id, text, request_id=request_id, channel=channel)
                     except SessionConflictError:
                         result = await run_turn(self._deps, tenant, conversation_id, text, request_id=request_id, channel=channel)
-                    
-                    # Update with minimal masked output
+
                     minimal_output = {
                         "decision": result.decision.value if result.decision else None,
                         "language": result.locale.value if result.locale else None,
                         "handoff": result.decision.value == "handoff" if result.decision else False,
                     }
-                    
                     client.update_current_span(
                         output=minimal_output,
                         metadata={
@@ -216,16 +218,11 @@ class Orchestrator:
                             "handoff": result.decision.value == "handoff" if result.decision else False,
                         },
                     )
-                    
-                    # Flush after each turn
                     client.flush()
-                    
                     return result
             except Exception as e:
                 log.warning("langfuse_trace_error", error=str(e), exc_info=True)
-                # Fall through to non-traced execution
         
-        # Non-traced execution
         try:
             return await run_turn(self._deps, tenant, conversation_id, text, request_id=request_id, channel=channel)
         except SessionConflictError:

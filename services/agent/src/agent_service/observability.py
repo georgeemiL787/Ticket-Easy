@@ -185,6 +185,45 @@ def mask_pii_dict(data: dict[str, Any]) -> dict[str, Any]:
     return masked
 
 
+# ---- Tenant helpers for multi-tenancy tracing ----
+
+_TENANT_DISPLAY_NAMES: dict[str, str] = {
+    "shop_001": "Nile Style",
+    "noon_eg": "Noon Egypt",
+    "telco_001": "Telecom",
+}
+
+
+def normalize_tenant_id(tenant_id: str) -> str:
+    """Lowercase slug for use in Langfuse tags and session IDs. Unknown tenants become 'unknown-tenant'."""
+    if not tenant_id or not isinstance(tenant_id, str):
+        log = get_logger(__name__)
+        log.warning("unknown_tenant_normalized", tenant_id=tenant_id, normalized="unknown-tenant", reason="empty_or_invalid")
+        return "unknown-tenant"
+    slug = tenant_id.lower().strip()
+    if slug not in _TENANT_DISPLAY_NAMES:
+        log = get_logger(__name__)
+        log.warning("unknown_tenant_normalized", tenant_id=tenant_id, normalized="unknown-tenant", reason="not_in_registry")
+        return "unknown-tenant"
+    return slug
+
+
+def tenant_display_name(tenant_slug: str) -> str:
+    """Human-readable display name for a normalised tenant slug."""
+    return _TENANT_DISPLAY_NAMES.get(tenant_slug, "Unknown Tenant")
+
+
+def hash_user_id(conversation_id: str, tenant_id: str) -> str:
+    """Anonymised, tenant-scoped user ID: SHA-256(tenant_id:conversation_id), first 16 hex chars.
+
+    The same conversation_id in two different tenants produces two different user IDs, so IDs
+    never collide across tenants even when the upstream system reuses short identifiers.
+    """
+    import hashlib
+    salted = f"{tenant_id}:{conversation_id}"
+    return hashlib.sha256(salted.encode()).hexdigest()[:16]
+
+
 def init_langfuse(public_key: str, secret_key: str, host: str) -> bool:
     """Initialize Langfuse client. Returns True if successful, False if disabled or failed."""
     global _LANGFUSE_ENABLED
@@ -240,7 +279,7 @@ def get_langfuse() -> bool:
 
 
 def flush_langfuse() -> None:
-    """Flush pending Langfuse events. Call on shutdown."""
+    """Flush pending Langfuse events for the shared client and all per-tenant clients. Call on shutdown."""
     if _LANGFUSE_ENABLED:
         try:
             from langfuse import get_client
@@ -248,3 +287,93 @@ def flush_langfuse() -> None:
             client.flush()
         except Exception:
             pass  # Silent failure on shutdown
+    # Flush all per-tenant clients (Phase 2)
+    for tenant_slug, client in list(_tenant_clients.items()):
+        try:
+            client.flush()
+        except Exception:
+            pass  # Silent failure on shutdown
+
+
+# ---- Phase 2: per-tenant Langfuse project routing ----
+# Limitation: the @observe decorator on handle_turn binds to the global Langfuse client at decoration
+# time and cannot be redirected per request without major refactoring. Per-tenant routing therefore
+# only affects spans updated manually via client.update_current_span() inside handle_turn — the root
+# span itself is always sent to the shared project. This is intentional and documented here.
+
+_tenant_clients: dict[str, Any] = {}  # tenant_slug -> Langfuse client, populated once at startup
+_tenant_routing_enabled: bool = False  # mirrors Settings.langfuse_tenant_routing at runtime
+
+
+def init_tenant_routing(settings: Any, tenant_ids: list[str]) -> dict[str, str]:
+    """Create per-tenant Langfuse clients when routing is enabled and keys are available.
+
+    Called from app.py lifespan after init_langfuse().
+    Returns a dict mapping tenant_slug -> 'own_project' or 'shared' for startup logging.
+    Never logs key values.
+    """
+    global _tenant_routing_enabled
+
+    routing_map: dict[str, str] = {}
+
+    if not getattr(settings, 'langfuse_tenant_routing', False):
+        _tenant_routing_enabled = False
+        for tid in tenant_ids:
+            routing_map[tid] = "shared"
+        return routing_map
+
+    _tenant_routing_enabled = True
+    log = get_logger(__name__)
+
+    try:
+        from langfuse import Langfuse
+    except ImportError:
+        log.warning("langfuse_tenant_routing_skipped", reason="langfuse_not_installed")
+        for tid in tenant_ids:
+            routing_map[tid] = "shared"
+        return routing_map
+
+    host = getattr(settings, 'langfuse_host', '') or ''
+
+    for tenant_slug in tenant_ids:
+        keys = settings.tenant_langfuse_keys(tenant_slug)
+        if keys is None:
+            log.warning(
+                "langfuse_tenant_routing_fallback",
+                tenant=tenant_slug,
+                reason="no_per_tenant_keys_set",
+                fallback="shared_project",
+            )
+            routing_map[tenant_slug] = "shared"
+            continue
+        pub_key, sec_key = keys
+        try:
+            client = Langfuse(
+                public_key=pub_key,
+                secret_key=sec_key,
+                host=host,
+                mask=mask_pii,
+            )
+            _tenant_clients[tenant_slug] = client
+            routing_map[tenant_slug] = "own_project"
+            log.info("langfuse_tenant_routing_enabled", tenant=tenant_slug, project="own")
+        except Exception as exc:
+            log.warning(
+                "langfuse_tenant_client_failed",
+                tenant=tenant_slug,
+                error=str(exc),
+                fallback="shared_project",
+            )
+            routing_map[tenant_slug] = "shared"
+
+    return routing_map
+
+
+def get_tenant_client(tenant_slug: str) -> Any:
+    """Return the per-tenant Langfuse client if routing is on and the tenant has one, else None.
+
+    Callers should fall back to get_client() (the global shared client) when this returns None.
+    """
+    if not _tenant_routing_enabled:
+        return None
+    return _tenant_clients.get(tenant_slug)

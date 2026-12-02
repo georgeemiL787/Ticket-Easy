@@ -118,8 +118,7 @@ async def understand(ctx: TurnContext) -> str:
         try:
             client = get_client()
             client.update_current_span(
-                input={"message": mask_pii(ctx.text)},
-                metadata={"tenant_id": ctx.tenant.tenant_id}
+                input={"message": mask_pii(ctx.text)}
             )
         except Exception as e:
             log.warning("langfuse_span_update_error", step="understand_input", exc_info=True)

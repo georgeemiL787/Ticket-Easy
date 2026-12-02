@@ -30,7 +30,7 @@ from agent_service.api.ratelimit import RateLimiter
 from agent_service.config import PROJECT_ROOT, Settings, unknown_setting_warnings
 from agent_service.container import Container, build_container
 from agent_service.monitoring.alerts import alert_loop
-from agent_service.observability import bind_context, clear_context, configure_logging, flush_langfuse, get_logger, init_langfuse
+from agent_service.observability import bind_context, clear_context, configure_logging, flush_langfuse, get_logger, init_langfuse, init_tenant_routing
 from agent_service.retention import retention_loop
 
 REQUEST_ID_HEADER = "X-Request-ID"
@@ -109,6 +109,13 @@ def create_app(*, settings: Settings | None = None, container: Container | None 
                 if init_langfuse(resolved.langfuse_public_key, secret, resolved.langfuse_host):
                     log.info("langfuse_enabled", host=resolved.langfuse_host)
             built = build_container(resolved)
+            # Phase 2: per-tenant Langfuse routing (no-op when disabled)
+            if resolved.langfuse_tenant_routing:
+                tenant_ids = list(built.tenants.tenant_ids())
+                routing_map = init_tenant_routing(resolved, tenant_ids)
+                log.info("langfuse_tenant_routing", routing=routing_map)
+            else:
+                log.info("langfuse_tenant_routing_off", note="all tenants use shared project")
         app.state.container = built
         app.state.events = built.events
         if built.bundles is not None:

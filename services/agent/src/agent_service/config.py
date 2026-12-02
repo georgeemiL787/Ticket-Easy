@@ -66,6 +66,7 @@ ENV_VARS: dict[str, str] = {
     "langfuse_public_key": "LANGFUSE_PUBLIC_KEY",
     "langfuse_secret_key": "LANGFUSE_SECRET_KEY",
     "langfuse_host": "LANGFUSE_HOST",
+    "langfuse_tenant_routing": "LANGFUSE_TENANT_ROUTING",
 }
 
 # The jobs the AI model does. Each may use its own model (and provider, backup model, limits); see RoleSettings.
@@ -204,6 +205,7 @@ class Settings(BaseModel):
     langfuse_public_key: str = ""  # Langfuse observability keys (all three needed for tracing, empty = off)
     langfuse_secret_key: SecretStr | None = None
     langfuse_host: str = ""
+    langfuse_tenant_routing: bool = False  # LANGFUSE_TENANT_ROUTING=1 enables per-tenant project routing
 
     @model_validator(mode="after")
     def _openrouter_needs_a_key(self) -> Self:
@@ -253,3 +255,20 @@ class Settings(BaseModel):
     def role(self, name: str) -> RoleSettings:
         """The settings of one job (all unset when it has none of its own)."""
         return self.roles.get(name, RoleSettings())
+
+    def tenant_langfuse_keys(self, tenant_slug: str) -> tuple[str, str] | None:
+        """Return (public_key, secret_key) for a tenant's own Langfuse project, or None.
+
+        Reads LANGFUSE_<SLUG_UPPER>_PUBLIC_KEY and LANGFUSE_<SLUG_UPPER>_SECRET_KEY from the
+        environment, where <SLUG_UPPER> is the tenant slug uppercased with underscores preserved.
+        Example: tenant 'shop_001' → LANGFUSE_SHOP_001_PUBLIC_KEY / LANGFUSE_SHOP_001_SECRET_KEY.
+        Returns None when either variable is absent or empty.
+        Never logs or returns key values.
+        """
+        import os
+        slug_upper = tenant_slug.upper()  # e.g. SHOP_001, NOON_EG, TELCO_001
+        pub = os.environ.get(f"LANGFUSE_{slug_upper}_PUBLIC_KEY", "").strip()
+        sec = os.environ.get(f"LANGFUSE_{slug_upper}_SECRET_KEY", "").strip()
+        if pub and sec:
+            return (pub, sec)
+        return None

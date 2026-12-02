@@ -25,6 +25,7 @@ from mcp_types.jsonrpc import INVALID_PARAMS
 from . import publishing
 from .config import AppError, Settings
 from .executor import load_connectors
+from .mcp_gateway import McpGateway
 from .service import Service
 from .persistence.db import Store
 
@@ -46,15 +47,17 @@ def client_context(params):
     return context, key if isinstance(key, str) and 8 <= len(key) <= 128 and key.isascii() and key.isprintable() else None
 
 
-def build_server(service, business_id, identity, production=False):
+def build_server(service, business_id, identity, production=False, domain=None):
+    gateway = McpGateway(service, business_id, identity, production=production, domain=domain)
+
     async def list_tools(ctx, params):
-        tools = await anyio.to_thread.run_sync(service.published_tools, business_id, identity, production)
+        tools = await anyio.to_thread.run_sync(gateway.list_tools)
         return types.ListToolsResult(tools=[types.Tool(**t) for t in tools])
 
     async def call_tool(ctx, params):
         context, key = client_context(params) if production else (None, None)  # without the flag the metadata is never read
         try:
-            envelope = await anyio.to_thread.run_sync(lambda: service.invoke_published(business_id, identity, params.name, params.arguments, context, key, production))
+            envelope = await anyio.to_thread.run_sync(lambda: gateway.call_tool(params.name, params.arguments, context, key))
         except AppError as exc:
             if exc.code == "tool_not_published":
                 raise MCPError(INVALID_PARAMS, exc.message, {"code": exc.code})
@@ -97,6 +100,8 @@ def main(argv=None):
         if not any(c.get("business_id") == args.business_id and args.identity in (c.get("identities") or {}) for c in load_connectors(settings).values()):
             parser.error("the identity is not configured for any connector of this business")
         log.info("serving business %s as identity %s from %s", args.business_id, args.identity, settings.database_path)
+    log.info("mcp_gateway_start business_id=%s identity=%s production=%s domain=%s code_mode=%s",
+             args.business_id, args.identity, args.context_from_client, "*", False)
     server = build_server(service, args.business_id, args.identity, production=args.context_from_client)
 
     async def run():

@@ -16,7 +16,7 @@ Built state:
 | 4-5 `--domain`, Code Mode | deferred by §14.9 | — |
 | 6 Carry domains and rank the shortlist | done | `c645f89`; agent `4283 passed, 1 failed` (the same old "Team" wording in a V5 report) |
 | 7 Find-tools and domain scope | done | `1f7861c`; agent `4307 passed, 1 failed` (the same pre-existing wording failure in a V5 report) |
-| 8 Backfill, dashboard badge, docs | done | pending commit; tools suite green except the pre-existing route-count drift |
+| 8 Backfill, dashboard badge, docs | done | `504b5d6`; tools `786 passed, 1 failed` (the same route-count drift) |
 
 Review status (2026-12-01): all six independent review lenses completed. Their reports are in
 `Docs/plan/mcp-domain-separation-review.md` §7-§12, each with a disposition. The open items that must
@@ -1858,6 +1858,21 @@ Exit criteria:
 - the dashboard/badge is additive;
 - the docs show one recommended config and the rollback flags;
 - full suites green.
+
+Evidence: `504b5d6`. The CLI defaults to a dry run and prints the derived `domain`, `label` and
+`source` for each row; `--apply` updates only `domain_id IS NULL`, a second run reports "No
+publications without a domain.", and `--business-id` limits the report. A missing or unreadable
+artifact reports `general` with `source=fallback` instead of stopping the run. The CLI constructs
+`Settings`/`Store` like `mcp_server.main`, so `Store.__init__` may still migrate the schema; the
+backfill itself writes no publication row without `--apply`. `GET /api/v1/publications` accepts
+`domain=` as a name or slug (`Bookings` and `bookings` match) and an unknown domain returns an empty
+list; the unfiltered call is unchanged. The artifact page and the business tools page show the
+label as an additive badge; the business table gains a Domain column and shows a dash until a tool
+is published. README and `Docs/INTEGRATION.md` record the derivation, the API filter, the backfill
+commands, the distribution SQL and the rollback flags. There is no `--domain` example because
+phase 4 did not ship. `tests/test_domains.py` 18 passed and `tests/test_publication_domains.py`
+9 passed; the full tools suite ran `786 passed, 1 failed` in 9m15s, the failure being the
+pre-existing route-count drift in `tests/test_target_system.py` (25 vs 23).
 
 ### Phase 9 - Deferred work (not in this branch)
 

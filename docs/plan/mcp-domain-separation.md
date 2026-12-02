@@ -1,6 +1,6 @@
 # Plan: domain-aware MCP servers behind a gateway
 
-Status: implementing (2026-12-01). Phase 2 is implemented; phase 3 is next. Phases 4 and 5 are
+Status: implementing (2026-12-01). Phase 2 is implemented; phase 3 is done. Phases 4 and 5 are
 deferred by decision 14.9 until a real client needs them; phases 6-8 are not started. Read the whole
 file before starting a phase. Each later phase starts only after this plan and
 `Docs/plan/mcp-domain-separation-concepts.md` are approved for that phase.
@@ -12,7 +12,7 @@ Built state:
 | 0 Baseline | done | tools `753 passed, 1 failed`; agent `4270 passed, 1 failed`. Both failures pre-date this work (route-count drift; old "Team" wording in a V5 report) and are recorded in §12. |
 | 1 Concepts and plan | done | `3a769be` |
 | 2 Derive and persist publication domains | done | `3fe870a`, follow-up `fb8959c`; tools `774 passed, 1 failed` (the same route-count drift) |
-| 3 Gateway extraction | next; not started | — |
+| 3 Gateway extraction | done | `e502920`; tools `781 passed, 1 failed` (the same route-count drift) |
 | 4-5 `--domain`, Code Mode | deferred by §14.9 | — |
 | 6-8 Agent, backfill, docs | not started | — |
 
@@ -532,6 +532,12 @@ Change `tool(pub, content, domain=None)`:
 Purpose: the in-process gateway. It replaces the handler bodies that currently live in
 `mcp_server.py`, without changing the protocol.
 
+Phase 3 builds the native part only: `DomainModule`, `DomainRegistry.reload/tools/find`,
+`McpGateway` with `list_tools`/`call_tool`, and the `mcp_gateway_start`/`mcp_gateway_list` logs. The
+`META_TOOLS`/`META_LIMIT` constants, `DomainRegistry.search`, the `code_mode` parameter and the
+meta-tool handlers below belong to phase 5, which is deferred; they are kept in this section so the
+design is reviewable, not because phase 3 ships them.
+
 Public surface:
 
 ```python
@@ -705,6 +711,9 @@ review because it would bypass the agent's confirmation and policy gates; it is 
 plan.
 
 ### 4.5 `services/tools/tools_service/mcp_server.py`
+
+Phase 3 implements items 1-2 and the startup/list logs. Items 3-6 (the `--domain` and `--code-mode`
+flags, and the empty-domain warning) are phase 4/5 and deferred.
 
 Changes:
 
@@ -1605,7 +1614,7 @@ to those phases so an operator does not have to hold two sequences in their head
 |---|---|---|
 | Docs only | 0, 1 | Done (`3a769be`) |
 | Migration + derivation + metadata | 2 | Done (`3fe870a`, `fb8959c`); tools 774 passed, 1 pre-existing failure |
-| Gateway extraction, no new flags | 3 | Same behavior; full tools suite green |
+| Gateway extraction, no new flags | 3 | Done (`e502920`); same wire, full tools suite green except the pre-existing route-count drift |
 | `--domain` | 4 | Deferred by §14.9; enable only when a real client needs it |
 | `--code-mode` | 5 | Deferred by §14.9; read-only; no write allowed |
 | Agent domain metadata + ranking | 6 | `AGENT_TOOL_SEARCH=0`; catalog and shortlist tests green. Do not enable the flag until phase 7 is also present |
@@ -1672,7 +1681,8 @@ audit.
 Ownership by phase, so no event is orphaned:
 
 - phase 2: `publication_domain_missing`, `publication_domain_stale`, `publication_domain_merged`;
-- phase 3: `mcp_gateway_start`, `mcp_gateway_list`, `mcp_gateway_domain_empty`;
+- phase 3: `mcp_gateway_start`, `mcp_gateway_list`;
+- phase 4: `mcp_gateway_domain_empty` (it needs a domain to be requested);
 - phase 5: `mcp_code_mode_search`, `mcp_code_mode_describe`, `mcp_code_mode_invoke`,
   `mcp_code_mode_refused`, and the `channel="mcp_code_mode"` audit value;
 - phase 7: the agent side reuses `agent_steps`; no new event type.
@@ -1726,21 +1736,26 @@ Exit criteria, all met:
 Evidence: tools `774 passed, 1 failed`; the failure is the phase-0 route-count drift. Agent suite
 unchanged (this phase does not touch it).
 
-### Phase 3 - Extract the in-process gateway
+### Phase 3 - Extract the in-process gateway (done)
 
-Not started. This is the next phase and needs explicit approval before code changes.
+Files: `mcp_gateway.py` (new), `mcp_server.py`, `tests/helpers/stdio.py` (the stdio fixture moved out
+of `test_mcp_stdio.py`), `test_mcp_gateway.py` (unit), `test_mcp_gateway_stdio.py`.
 
-Files: `mcp_gateway.py` (new), `mcp_server.py`, `test_mcp_gateway_stdio.py` (the
-"no flags is unchanged" and domain grouping cases).
+Commit: `refactor(tools): extract the in-process MCP gateway` (`e502920`).
 
-Commit: `refactor(tools): extract the in-process MCP gateway`
+Exit criteria, all met:
 
-Exit criteria:
+- no behavior change without flags: the same native list, no meta-tools, the same `mcp_stdio`
+  audit channel;
+- `build_server` keeps its first four positional parameters and adds `domain` at the end;
+- the real stdio test passes unchanged (only its fixture import moved);
+- the gateway has no executor access: it calls `service.published_tools` and
+  `service.invoke_published` only.
 
-- no behavior change without flags;
-- `build_server` remains compatible;
-- the real stdio test passes;
-- the gateway has no executor access.
+Evidence: `test_mcp_gateway.py` 3 passed; `test_mcp_gateway_stdio.py` + `test_mcp_stdio.py` 4 passed
+(2 variants each); the rest of the tools suite `777 passed, 1 failed` in 8m39s, the failure being the
+phase-0 route-count drift. `mcp_gateway_start` and `mcp_gateway_list` are logged;
+`mcp_gateway_domain_empty` moves to phase 4, where a domain can actually be requested.
 
 ### Phase 4 - Add the `--domain` filter (deferred by §14.9; ship when a client needs it)
 

@@ -1,8 +1,7 @@
 # Concepts: domain-aware MCP servers behind a gateway
 
-Status: concepts and decisions (2026-12-01). Phase 2 (domain derivation and persistence) and phase 3
-(the in-process gateway) are built. Phases 4-5 are deferred by plan §14.9; phases 6-8 are not
-started.
+Status: concepts and decisions (2026-12-02). Phases 2, 3, 6, 7 and 8 are built (the active
+deliverable). Phases 4-5 are deferred by plan §14.9 until a real client needs them.
 Companion plan: `Docs/plan/mcp-domain-separation.md`.
 Scope: the tools service MCP surface (`services/tools`), its consumer in the agent
 (`services/agent`), and the configuration that connects them.
@@ -635,10 +634,11 @@ and the `spec_areas.content` shape is corrected in §2.3.
 The companion plan has been written to be reviewed on its own. The state at the last planning pass:
 
 1. The six independent lenses have run and their findings are folded in or recorded.
-2. Decisions 14.2 and 14.6 were resolved by phase 2 and are recorded as decided; 14.3-14.5 stay open
-   until their phase starts.
-3. Phase 2 is implemented (`3fe870a`, follow-up `fb8959c`) and phase 3 followed (`e502920`); the next
-   phase with a real gate is phase 6/7, and phases 4-5 stay deferred.
+2. Decisions 14.2 and 14.6 were resolved by phase 2 and 14.5 by phase 8, and all three are recorded
+   as decided; 14.3-14.4 stay open until their phase starts, and phases 4-5 are deferred.
+3. Phase 2 is implemented (`3fe870a`, follow-up `fb8959c`) and phase 3 followed (`e502920`); phases
+   6 and 7 (`c645f89`, `1f7861c`) and phase 8 (`504b5d6`) are implemented, so the active deliverable
+   is complete. Phases 4-5 stay deferred.
 
 Phase 1 was committed (`3a769be`), phase 2 followed (`3fe870a`, `fb8959c`), then phase 3
 (`e502920`). The delivered V4/V5 ZIPs and reports are outside this branch's history.

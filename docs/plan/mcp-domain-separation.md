@@ -1,20 +1,20 @@
 # Plan: domain-aware MCP servers behind a gateway
 
-Status: implementing (2026-12-02). Phases 2, 3, 6, 7 and 8 are implemented. Phases 4 and 5 are
-deferred by decision 14.9 until a real client needs them. Read the whole file before starting a
-phase. Each later phase starts only after this plan and
+Status: active deliverable complete (2026-12-02). Phases 2, 3, 6, 7 and 8 are implemented. Phases 4
+and 5 are deferred by decision 14.9 until a real client needs them. Read the whole file before
+starting a phase. Each later phase starts only after this plan and
 `Docs/plan/mcp-domain-separation-concepts.md` are approved for that phase.
 
 Built state:
 
 | Phase | State | Evidence |
 |---|---|---|
-| 0 Baseline | done | tools `753 passed, 1 failed`; agent `4270 passed, 1 failed`. Both failures pre-date this work (route-count drift; old "Team" wording in a V5 report) and are recorded in §12. |
+| 0 Baseline | done | tools `753 passed, 1 failed`; agent `4270 passed, 1 failed`. Both failures pre-date this work (route-count drift; old group-name wording in a V5 report) and are recorded in §12. |
 | 1 Concepts and plan | done | `3a769be` |
 | 2 Derive and persist publication domains | done | `3fe870a`, follow-up `fb8959c`; tools `774 passed, 1 failed` (the same route-count drift) |
 | 3 Gateway extraction | done | `e502920`; tools `781 passed, 1 failed` (the same route-count drift) |
 | 4-5 `--domain`, Code Mode | deferred by §14.9 | — |
-| 6 Carry domains and rank the shortlist | done | `c645f89`; agent `4283 passed, 1 failed` (the same old "Team" wording in a V5 report) |
+| 6 Carry domains and rank the shortlist | done | `c645f89`; agent `4283 passed, 1 failed` (the same old group-name wording in a V5 report) |
 | 7 Find-tools and domain scope | done | `1f7861c`; agent `4307 passed, 1 failed` (the same pre-existing wording failure in a V5 report) |
 | 8 Backfill, dashboard badge, docs | done | `504b5d6`; tools `786 passed, 1 failed` (the same route-count drift) |
 
@@ -1618,9 +1618,9 @@ to those phases so an operator does not have to hold two sequences in their head
 | Gateway extraction, no new flags | 3 | Done (`e502920`); same wire, full tools suite green except the pre-existing route-count drift |
 | `--domain` | 4 | Deferred by §14.9; enable only when a real client needs it |
 | `--code-mode` | 5 | Deferred by §14.9; read-only; no write allowed |
-| Agent domain metadata + ranking | 6 | `AGENT_TOOL_SEARCH=0`; catalog and shortlist tests green. Do not enable the flag until phase 7 is also present |
+| Agent domain metadata + ranking | 6 | Done (`c645f89`); `AGENT_TOOL_SEARCH=0` keeps the old menu; the same deployable unit as phase 7 |
 | Agent `find_tools` + `FocusDomain` | 7 | Done (`1f7861c`); same deployable unit as phase 6; one tenant in staging; traces show find then lookup; eval unchanged |
-| Backfill + dashboard badge + docs | 8 | Done; operator reviews the domain distribution; no `--domain` example because phase 4 did not ship |
+| Backfill + dashboard badge + docs | 8 | Done (`504b5d6`); operator reviews the domain distribution; no `--domain` example because phase 4 did not ship |
 | Deferred work | 9 | Not in this branch |
 | Default changes | phase 2 only | Additive domain keys and the `domain_id` column; everything in phases 4-8 is flag-gated. Any other default change needs a new review |
 
@@ -1703,7 +1703,7 @@ gateway, and the agent change separately.
 - Ran the current tools and agent suites on the branch.
 - Recorded the counts: tools `753 passed, 1 failed`; agent `4270 passed, 1 failed`.
   Both failures pre-date this work: the tools route-count drift in `test_target_system.py`
-  (expects 23 routes, finds 25) and the old "Team" wording test in the agent. They are recorded,
+  (expects 23 routes, finds 25) and the old group-name wording test in the agent. They are recorded,
   not fixed.
 - `git status` showed only the known untracked artifacts.
 - No code change.
@@ -1804,7 +1804,7 @@ Exit criteria, all met:
 
 Evidence: `test_tool_search.py` 10 passed; the catalog, contract, config and root-`.env.example`
 tests 95 passed; the full agent suite `4283 passed, 1 failed` in 3m31s, the failure being the
-phase-0 old "Team" wording. `_old_shortlist` is today's body moved verbatim and a flag-off test on a
+phase-0 old group-name wording. `_old_shortlist` is today's body moved verbatim and a flag-off test on a
 12-tool fixture asserts the exact list; the flag-on tests cover the cap, determinism, intent
 overflow, the disallowed tool and the domain match. `domains_of` is built from the published list,
 not the shortlist, so a domain whose tools were all cut is still visible; it is `()` when the flag
@@ -1913,6 +1913,29 @@ The active deliverable (phases 2, 3, 6, 7, 8) is complete when all of the follow
 9. No new network listener, child process, arbitrary code execution, or write path exists.
 10. The docs state clearly that a domain is a label, not an authorization boundary.
 
+Acceptance evidence (2026-12-02, head `aee0bc6`):
+
+1. `test_mcp_gateway_stdio.py` pins the exact native list, no meta-tools, one call and the
+   `mcp_stdio` audit channel; `_meta.tools` only gains the four domain keys.
+2. `tests/unit/adapters/test_tools_catalog.py` loads `services/agent/config/tools.example.json`
+   unchanged, and the full agent suite passes.
+3. `test_publish_persists_domain_id` asserts a new publication's non-empty `domain_id`; a NULL row
+   still derives at read time, and the backfill is idempotent in both the recording-store and CLI
+   tests.
+4. `test_publication_domains.py` asserts `domain`, `domain_label`, `domain_source` and `domains` on
+   the publication view and on `_meta.tools`.
+5-6. `test_tool_search.py` asserts the exact flag-off shortlist and menu, the ten-tool cap, intent
+   overflow, determinism, domain preference, `find_tools` returning a hidden read with its schema,
+   and `FocusDomain` refusing an unknown domain.
+7. Tools `786 passed, 1 failed` (the phase-0 route-count drift) and agent `4307 passed, 1 failed`
+   (the pre-existing group-name wording in a V5 report). Both predate the branch.
+8. `git status` shows only the known untracked artifacts; `c1fb4d5..HEAD` has no change under
+   `tool_generation_mcp/`.
+9. The gateway and the CLI stay inside the existing process: no listener, child process, arbitrary
+   code execution, or publication write path was added.
+10. The concepts glossary, `services/tools/README.md` and `Docs/INTEGRATION.md` call a domain a
+    discovery label, not an authorization boundary.
+
 Deferred with phases 4 and 5 (only when a real client needs them):
 
 11. On the stdio fixture with 30 published tools across 3 domains, `--domain orders` lists exactly
@@ -1934,9 +1957,10 @@ whole plan. Before the owning phase starts, its decision is recorded here as `De
 a phase whose decision is still unanswered **must not start** with its default silently in place.
 
 Status of each item: 14.2 and 14.6 were **decided 2026-12-01** by phase 2 as proposed; 14.1 and
-14.9 were **decided 2026-12-01** as proposed; 14.3-14.5 stay **open** (proposed defaults in force
-until their phase starts); 14.7 is **decided** (Fork 2, out of scope); 14.8 is **decided** (no
-model-backed specialists in this plan).
+14.9 were **decided 2026-12-01** as proposed; 14.5 was **decided 2026-12-02** by phase 8 as
+proposed; 14.3-14.4 stay **open** (proposed defaults in force until their phase starts, and phases
+4-5 are deferred, so neither phase starts); 14.7 is **decided** (Fork 2, out of scope); 14.8 is
+**decided** (no model-backed specialists in this plan).
 
 ### 14.1 Primary domain vs all domains (phase 2) - DECIDED
 
@@ -1978,10 +2002,11 @@ name came from the saved row, otherwise `tags` as soon as any step fell back.
 - **Why the default:** the latter is option B's fan-out in disguise and multiplies processes without
   a requirement.
 
-### 14.5 Dashboard domain filter (phase 8)
+### 14.5 Dashboard domain filter (phase 8) - DECIDED
 
-- **Proposed:** add `?domain=` to the publications API and a badge/filter in the UI after the data
-  is stable.
+**Decided 2026-12-02:** add `?domain=` to the publications API and an additive badge on the artifact
+and business tools pages; no separate domains route. Phase 8 implements this (`504b5d6`).
+
 - **Alternative:** add it in phase 2 with the migration.
 - **Why the default:** the first migration should be small and testable on its own. The UI is not on
   the safety path.

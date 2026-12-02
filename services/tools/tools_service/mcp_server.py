@@ -9,7 +9,7 @@ because this stdio process is spawned by the calling server (the agent) and nobo
 transport would need mutual authentication first. A process without the flag ignores `_meta.ticketeasy` completely.
 Protocol messages use stdout; logs go to stderr (never the context, only its hash is recorded by the tools service).
 
-    python -m tools_service.mcp_server --business-id <id> --identity <name> [--database ...] [--connectors ...] [--sandbox-hosts ...]
+    python -m tools_service.mcp_server --business-id <id> --identity <name> [--database ...] [--connectors ...] [--sandbox-hosts ...] [--domain <name>]
     python -m tools_service.mcp_server --business-id <id> --identity service --context-from-client [...]
 """
 import argparse
@@ -22,7 +22,7 @@ from mcp.server.lowlevel.server import Server
 from mcp.server.stdio import stdio_server
 from mcp.shared.exceptions import MCPError
 from mcp_types.jsonrpc import INVALID_PARAMS
-from . import publishing
+from . import domains, publishing
 from .config import AppError, Settings
 from .executor import load_connectors
 from .mcp_gateway import McpGateway
@@ -72,7 +72,17 @@ def build_server(service, business_id, identity, production=False, domain=None):
     return Server("ticket-easy-tools", version="0.1.0", on_list_tools=list_tools, on_call_tool=call_tool,
                   instructions="Tools compiled from owner-reviewed artifacts: sandbox publications are sandbox-only; live_demo publications (see _meta.tools.environment) "
                                "call the owner-configured real API and are not a production release. The caller identity is fixed by this server; "
-                               "results with is_error=true include partial and outcome_unknown executions, which must not be treated as success or retried blindly.")
+                               "results with is_error=true include partial and outcome_unknown executions, which must not be treated as success or retried blindly."
+                               + (f" This process is scoped to the {domain} domain." if domain else ""))
+
+
+def _known_domains(tools):
+    """Every domain a published tool belongs to, for the startup warning only."""
+    known = set()
+    for tool in tools:
+        meta = (tool.get("meta") or {}).get("tools") or {}
+        known.update(meta.get("domains") or [meta.get("domain") or domains.FALLBACK_DOMAIN])
+    return known
 
 
 def main(argv=None):
@@ -82,8 +92,12 @@ def main(argv=None):
     parser.add_argument("--database")
     parser.add_argument("--connectors")
     parser.add_argument("--sandbox-hosts")
+    parser.add_argument("--domain", help="serve only this publication domain (a name or a slug)")
     parser.add_argument("--context-from-client", action="store_true", help="PRODUCTION process: service credential, customer context from _meta.ticketeasy")
     args = parser.parse_args(argv)
+    domain = domains.slug(args.domain) if args.domain else None
+    if args.domain and not domain:
+        parser.error("--domain must contain at least one letter or digit")
     logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)  # request URLs can carry record references
     overrides = {k: v for k, v in dict(database_path=args.database, connectors_file=args.connectors, sandbox_hosts=args.sandbox_hosts).items() if v}
@@ -101,8 +115,13 @@ def main(argv=None):
             parser.error("the identity is not configured for any connector of this business")
         log.info("serving business %s as identity %s from %s", args.business_id, args.identity, settings.database_path)
     log.info("mcp_gateway_start business_id=%s identity=%s production=%s domain=%s code_mode=%s",
-             args.business_id, args.identity, args.context_from_client, "*", False)
-    server = build_server(service, args.business_id, args.identity, production=args.context_from_client)
+             args.business_id, args.identity, args.context_from_client, domain or "*", False)
+    if domain:
+        known = _known_domains(service.published_tools(args.business_id, args.identity,
+                                                        production=args.context_from_client))
+        if known and domain not in known:
+            log.warning("mcp_gateway_domain_empty domain=%s known=%s", domain, len(known))
+    server = build_server(service, args.business_id, args.identity, production=args.context_from_client, domain=domain)
 
     async def run():
         async with stdio_server() as (read, write):

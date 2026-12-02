@@ -70,10 +70,11 @@ def desk(request, tmp_path):
 
 
 @asynccontextmanager
-async def session(d, who):
+async def session(d, who, domain=None):
+    extra = ["--domain", domain] if domain else []
     params = StdioServerParameters(command=sys.executable, cwd=str(ROOT), env=dict(os.environ, PYTHONPATH=str(ROOT)),
                                    args=["-m", "tools_service.mcp_server", "--business-id", d.biz, "--identity", who, "--database", d.settings.database_path,
-                                         "--connectors", d.settings.connectors_file, "--sandbox-hosts", d.settings.sandbox_hosts])
+                                         "--connectors", d.settings.connectors_file, "--sandbox-hosts", d.settings.sandbox_hosts] + extra)
     async with AsyncExitStack() as stack:
         read, write = await stack.enter_async_context(stdio_client(params))
         s = await stack.enter_async_context(ClientSession(read, write))

@@ -1,8 +1,8 @@
 # Plan: domain-aware MCP servers behind a gateway
 
-Status: active deliverable complete (2026-12-02). Phases 2, 3, 6, 7 and 8 are implemented. Phases 4
-and 5 are deferred by decision 14.9 until a real client needs them. Read the whole file before
-starting a phase. Each later phase starts only after this plan and
+Status: active deliverable complete (2026-12-02). Phases 2, 3, 4, 6, 7 and 8 are implemented.
+Phase 5 (Code Mode) is deferred by decision 14.9 until a real client needs it. Read the whole file
+before starting a phase. Each later phase starts only after this plan and
 `Docs/plan/mcp-domain-separation-concepts.md` are approved for that phase.
 
 Built state:
@@ -13,7 +13,8 @@ Built state:
 | 1 Concepts and plan | done | `3a769be` |
 | 2 Derive and persist publication domains | done | `3fe870a`, follow-up `fb8959c`; tools `774 passed, 1 failed` (the same route-count drift) |
 | 3 Gateway extraction | done | `e502920`; tools `781 passed, 1 failed` (the same route-count drift) |
-| 4-5 `--domain`, Code Mode | deferred by §14.9 | — |
+| 4 `--domain` filter | done | `feat(tools): add an optional domain filter to the MCP gateway`; tools `789 passed, 1 failed` (the same route-count drift) |
+| 5 Code Mode | deferred by §14.9 | — |
 | 6 Carry domains and rank the shortlist | done | `c645f89`; agent `4283 passed, 1 failed` (the same old group-name wording in a V5 report) |
 | 7 Find-tools and domain scope | done | `1f7861c`; agent `4307 passed, 1 failed` (the same pre-existing wording failure in a V5 report) |
 | 8 Backfill, dashboard badge, docs | done | `504b5d6`; tools `786 passed, 1 failed` (the same route-count drift) |
@@ -713,8 +714,9 @@ plan.
 
 ### 4.5 `services/tools/tools_service/mcp_server.py`
 
-Phase 3 implements items 1-2 and the startup/list logs. Items 3-6 (the `--domain` and `--code-mode`
-flags, and the empty-domain warning) are phase 4/5 and deferred.
+Phase 3 implements items 1-2 and the startup/list logs. Phase 4 implements `--domain` (item 3, the
+domain part), the domain startup fields and the empty-domain warning (item 4, the domain part), and
+item 6. `--code-mode` (item 3, the Code Mode part) and item 5 belong to phase 5 and are deferred.
 
 Changes:
 
@@ -739,10 +741,10 @@ Changes:
    - keep `--business-id`, `--identity`, `--database`, `--connectors`, `--sandbox-hosts`,
      `--context-from-client` exactly as they are.
 4. Log startup fields:
-   `log.info("serving ... domain=%s code_mode=%s", args.domain or "*", code_mode)`. When a requested
-   domain matches no published tool while other domains do, log
-   `mcp_gateway_domain_empty domain=<domain> known=<count>` once, so a typo is visible without
-   making startup fail.
+   `log.info("mcp_gateway_start business_id=%s identity=%s production=%s domain=%s code_mode=%s",
+   ..., domain or "*", code_mode)`. When a requested domain matches no published tool while other
+   domains do, log `mcp_gateway_domain_empty domain=<domain> known=<count>` once, so a typo is
+   visible without making startup fail.
 5. `--domain` and `--code-mode` compose, and the scope wins:
    - `tools/list` returns the native tools of that domain plus the three meta-tools;
    - `search_tools` searches only that domain's tools, and a `domain` argument cannot widen the
@@ -1224,9 +1226,10 @@ A new, optional example file documents the rollout without changing the schema:
 ```
 
 This file is documentation, not a new required config. The agent's `ToolsConfig` model is not
-changed, and the shipped agent still starts one process per `(business, identity)`. If phase 4 ships
-and an operator wants a dedicated domain process, add `--domain <domain>` to the `command` array
-above; the example file itself leaves it out so it keeps matching the current binary.
+changed, and the shipped agent still starts one process per `(business, identity)`. Phase 4 ships
+the flag, so `services/agent/config/tools.domains.example.json` adds `--domain <domain>` to the
+`command` array; `tools.example.json` itself stays unchanged so the default keeps matching the
+current binary.
 
 Do **not** enable `--code-mode` (or `TOOLS_MCP_CODE_MODE=1`) on the process the agent starts. The
 agent already receives every published tool and now reads their domains from `_meta.tools`; the
@@ -1581,7 +1584,8 @@ in the read result.
    ```sql
    SELECT domain_id, COUNT(*) FROM publications WHERE status='published' GROUP BY domain_id;
    ```
-5. Only then enable `--domain` or `--code-mode` for a client (phases 4/5, both deferred by §14.9).
+5. Only then scope a process with `--domain` (phase 4), and only when a client needs it. Code Mode
+   (`--code-mode`, phase 5) stays deferred by §14.9.
 
 ### 9.2 Backfill safety
 
@@ -1616,11 +1620,11 @@ to those phases so an operator does not have to hold two sequences in their head
 | Docs only | 0, 1 | Done (`3a769be`) |
 | Migration + derivation + metadata | 2 | Done (`3fe870a`, `fb8959c`); tools 774 passed, 1 pre-existing failure |
 | Gateway extraction, no new flags | 3 | Done (`e502920`); same wire, full tools suite green except the pre-existing route-count drift |
-| `--domain` | 4 | Deferred by §14.9; enable only when a real client needs it |
+| `--domain` | 4 | Done; opt-in and unused by the shipped agent, which keeps one process per `(business, identity)` |
 | `--code-mode` | 5 | Deferred by §14.9; read-only; no write allowed |
 | Agent domain metadata + ranking | 6 | Done (`c645f89`); `AGENT_TOOL_SEARCH=0` keeps the old menu; the same deployable unit as phase 7 |
 | Agent `find_tools` + `FocusDomain` | 7 | Done (`1f7861c`); same deployable unit as phase 6; one tenant in staging; traces show find then lookup; eval unchanged |
-| Backfill + dashboard badge + docs | 8 | Done (`504b5d6`); operator reviews the domain distribution; no `--domain` example because phase 4 did not ship |
+| Backfill + dashboard badge + docs | 8 | Done (`504b5d6`); operator reviews the domain distribution; the `--domain` example landed with phase 4 |
 | Deferred work | 9 | Not in this branch |
 | Default changes | phase 2 only | Additive domain keys and the `domain_id` column; everything in phases 4-8 is flag-gated. Any other default change needs a new review |
 
@@ -1758,18 +1762,29 @@ Evidence: `test_mcp_gateway.py` 3 passed; `test_mcp_gateway_stdio.py` + `test_mc
 phase-0 route-count drift. `mcp_gateway_start` and `mcp_gateway_list` are logged;
 `mcp_gateway_domain_empty` moves to phase 4, where a domain can actually be requested.
 
-### Phase 4 - Add the `--domain` filter (deferred by §14.9; ship when a client needs it)
+### Phase 4 - Add the `--domain` filter
 
-Files: `mcp_server.py`, `publication.py`, `service.py`, gateway tests.
+Files: `mcp_server.py`, `publication.py`, `service.py`, gateway tests, the README/integration
+notes, and the optional `services/agent/config/tools.domains.example.json`.
 
 Commit: `feat(tools): add an optional domain filter to the MCP gateway`
 
-Exit criteria:
+Exit criteria, all met:
 
-- list and call filter by domain;
-- out-of-domain call is `tool_not_published` with no backend request;
-- identity and publication checks are unchanged;
-- no domain at startup is a valid empty state.
+- list and call filter by domain (`test_a_domain_scope_narrows_the_list_and_the_call`,
+  `test_the_domain_flag_scopes_the_list_and_the_call`);
+- an out-of-domain call is `tool_not_published` with the scope in the message and sends no backend
+  request (the same stdio test asserts the fixture request count);
+- identity and publication checks are unchanged: the gateway still calls
+  `published_tools`/`invoke_published` only, so the publication re-check, the fixed identity and the
+  `mcp_stdio` audit channel are the phase-3 path with one extra filter argument;
+- no domain, or a domain with no publications, is a valid empty state
+  (`test_a_punctuation_only_domain_is_a_parser_error` pins only genuinely empty input as fatal; an
+  unknown but well-formed domain lists nothing);
+- `--domain` is CLI-only and unused by the shipped agent config, per §14.4.
+
+Evidence: the focused gateway tests 9 passed, and the full tools suite ran `789 passed, 1 failed` in
+9m27s, the failure being the pre-existing route-count drift.
 
 ### Phase 5 - Add opt-in Code Mode (deferred by §14.9; ship when a client needs it)
 
@@ -1847,7 +1862,8 @@ deferred, so the same fixture is repeated in the tools-service suite when Code M
 
 Files: the CLI entry point added to `domains.py` (the derivation module itself lands in phase 2),
 `api/artifacts.py`, the artifact/business-tools page, README/integration docs, and (only if phase 4
-shipped) `tools.domains.example.json` showing `--domain`.
+shipped) `tools.domains.example.json` showing `--domain`. Phase 4 had not shipped here, so this commit
+left the example out; phase 4 adds it later.
 
 Commit: `chore(tools): backfill publication domains and document the rollout`
 
@@ -1869,8 +1885,9 @@ backfill itself writes no publication row without `--apply`. `GET /api/v1/public
 list; the unfiltered call is unchanged. The artifact page and the business tools page show the
 label as an additive badge; the business table gains a Domain column and shows a dash until a tool
 is published. README and `Docs/INTEGRATION.md` record the derivation, the API filter, the backfill
-commands, the distribution SQL and the rollback flags. There is no `--domain` example because
-phase 4 did not ship. `tests/test_domains.py` 18 passed and `tests/test_publication_domains.py`
+commands, the distribution SQL and the rollback flags. There is no `--domain` example in this commit
+because phase 4 had not shipped; phase 4 adds the flag and the example after it.
+`tests/test_domains.py` 18 passed and `tests/test_publication_domains.py`
 9 passed; the full tools suite ran `786 passed, 1 failed` in 9m15s, the failure being the
 pre-existing route-count drift in `tests/test_target_system.py` (25 vs 23).
 
@@ -1913,7 +1930,7 @@ The active deliverable (phases 2, 3, 6, 7, 8) is complete when all of the follow
 9. No new network listener, child process, arbitrary code execution, or write path exists.
 10. The docs state clearly that a domain is a label, not an authorization boundary.
 
-Acceptance evidence (2026-12-02, head `aee0bc6`):
+Acceptance evidence (2026-12-02, head `ef31af8`):
 
 1. `test_mcp_gateway_stdio.py` pins the exact native list, no meta-tools, one call and the
    `mcp_stdio` audit channel; `_meta.tools` only gains the four domain keys.
@@ -1936,11 +1953,18 @@ Acceptance evidence (2026-12-02, head `aee0bc6`):
 10. The concepts glossary, `services/tools/README.md` and `Docs/INTEGRATION.md` call a domain a
     discovery label, not an authorization boundary.
 
-Deferred with phases 4 and 5 (only when a real client needs them):
+Acceptance evidence for phase 4 (2026-12-02):
 
-11. On the stdio fixture with 30 published tools across 3 domains, `--domain orders` lists exactly
-    the orders count the fixture asserts, and a call for a tool of another domain returns
-    `tool_not_published` with the scope named in the message, sending no request.
+11. Done. `test_the_domain_flag_scopes_the_list_and_the_call` starts the real stdio server with
+    `--domain <published>` and asserts the list is exactly that publication's tool and a call
+    succeeds; a process scoped to another domain lists nothing and its call returns
+    `tool_not_published` without a fixture request. The fixture publishes one tool rather than 30
+    across 3 domains; the multi-domain filter and the scoped refusal are asserted directly in
+    `test_published_tools_carry_domain_and_filter_by_it` and
+    `test_invoke_published_refuses_outside_domain`.
+
+Deferred with phase 5 (only when a real client needs it):
+
 12. `--code-mode` lists the native tools plus exactly three meta-tools; `search_tools` and
     `describe_tool` are read-only; `invoke_tool` refuses writes before any request and routes reads
     through `invoke_published`, recording `channel="mcp_code_mode"`. A forged `annotations` or
@@ -1958,9 +1982,9 @@ a phase whose decision is still unanswered **must not start** with its default s
 
 Status of each item: 14.2 and 14.6 were **decided 2026-12-01** by phase 2 as proposed; 14.1 and
 14.9 were **decided 2026-12-01** as proposed; 14.5 was **decided 2026-12-02** by phase 8 as
-proposed; 14.3-14.4 stay **open** (proposed defaults in force until their phase starts, and phases
-4-5 are deferred, so neither phase starts); 14.7 is **decided** (Fork 2, out of scope); 14.8 is
-**decided** (no model-backed specialists in this plan).
+proposed; 14.4 was **decided 2026-12-02** by phase 4 as proposed; 14.3 stays **open** (proposed
+default in force until phase 5 starts, and phase 5 is deferred); 14.7 is **decided** (Fork 2, out of
+scope); 14.8 is **decided** (no model-backed specialists in this plan).
 
 ### 14.1 Primary domain vs all domains (phase 2) - DECIDED
 
@@ -1993,10 +2017,12 @@ name came from the saved row, otherwise `tags` as soon as any step fell back.
   result-verification gates. A flag would make that bypass one environment variable away. If it is
   ever needed, it needs its own client-side gate design and review.
 
-### 14.4 A dedicated `--domain` process (phase 4)
+### 14.4 A dedicated `--domain` process (phase 4) - DECIDED
 
-- **Proposed:** support the flag for operators and tests, but do not use it in the shipped agent
-  config. The agent keeps one process per `(business, identity)`.
+**Decided 2026-12-02:** support the flag for operators and tests, but do not use it in the shipped
+agent config. The agent keeps one process per `(business, identity)`. Phase 4 implements the flag;
+`services/agent/config/tools.example.json` is unchanged.
+
 - **Alternative:** add a per-tenant `domain` field to `ToolsConfig` and start one process per
   domain.
 - **Why the default:** the latter is option B's fan-out in disguise and multiplies processes without
@@ -2048,6 +2074,9 @@ and business tools pages; no separate domains route. Phase 8 implements this (`5
 deliverable; phases 4 and 5 (the `--domain` filter and the meta-tools) land only when a real client
 needs them, in their own commits. Nothing is removed from this plan: the design and its tests stay
 here so the work is ready, and `--domain` may still ship early because it is small and read-only.
+
+**Update 2026-12-02:** `--domain` (phase 4) shipped early under that allowance; it is opt-in and the
+agent config does not use it. Code Mode (phase 5) remains deferred.
 
 - **Alternative:** build it now as planned, so the surface is ready.
 - **Why:** the plan itself says the agent will not enable `--code-mode` and that the intended

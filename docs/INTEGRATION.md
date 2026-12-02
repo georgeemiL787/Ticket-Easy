@@ -74,8 +74,11 @@ publication's label from the owner's saved business areas, otherwise from the AP
 `general`, and persists it as `domain_id`; an older row with no value is derived when read. Publications
 expose `domain`, `domain_label`, `domain_source` and `domains`, the MCP `_meta.tools` carries the same
 four keys, and `GET /api/v1/publications?business_id=&domain=` filters on any of a tool's domains. The
-agent's menu, shortlist and planner prompt are unchanged unless `AGENT_TOOL_SEARCH=1` (phases 6 and 7);
-`--domain` and Code Mode remain deferred.
+agent's menu, shortlist and planner prompt are unchanged unless `AGENT_TOOL_SEARCH=1` (phases 6 and 7).
+A process started with `--domain <name-or-slug>` lists and calls only that domain's publications; an
+out-of-scope call is `tool_not_published` before any request. The flag is opt-in and the shipped
+agent config does not use it (one process per `(business, identity)`); `services/agent/config/tools.domains.example.json`
+shows it. Code Mode (`--code-mode`) remains deferred.
 
 ### Results (the tools service `status` → the agent)
 

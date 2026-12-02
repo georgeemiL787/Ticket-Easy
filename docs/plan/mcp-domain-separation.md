@@ -14,7 +14,8 @@ Built state:
 | 2 Derive and persist publication domains | done | `3fe870a`, follow-up `fb8959c`; tools `774 passed, 1 failed` (the same route-count drift) |
 | 3 Gateway extraction | done | `e502920`; tools `781 passed, 1 failed` (the same route-count drift) |
 | 4-5 `--domain`, Code Mode | deferred by §14.9 | — |
-| 6-8 Agent, backfill, docs | not started | — |
+| 6 Carry domains and rank the shortlist | done | `c645f89`; agent `4283 passed, 1 failed` (the same old "Team" wording in a V5 report) |
+| 7-8 Find-tools, backfill, docs | not started | — |
 
 Review status (2026-12-01): all six independent review lenses completed. Their reports are in
 `Docs/plan/mcp-domain-separation-review.md` §7-§12, each with a disposition. The open items that must
@@ -1793,12 +1794,21 @@ Files: `contracts/tools.py`, `adapters/tools_catalog.py`, `domain/agent.py`, `ag
 
 Commit: `feat(agent): carry tool domains and rank the shortlist`
 
-Exit criteria:
+Exit criteria, all met:
 
-- `ToolSpec.domain` is populated from `_meta.tools.domain`;
+- `ToolSpec.domain` is populated from `_meta.tools.domain`; `ResolvedTool.domains` keeps the full
+  tuple;
 - `AGENT_TOOL_SEARCH=0` keeps the old shortlist exactly;
 - `AGENT_TOOL_SEARCH=1` ranks deterministically and keeps intent/verify tools;
 - `ToolMenuEntry.domain` is populated; the prompt change and its framing tests belong to phase 7.
+
+Evidence: `test_tool_search.py` 10 passed; the catalog, contract, config and root-`.env.example`
+tests 95 passed; the full agent suite `4283 passed, 1 failed` in 3m31s, the failure being the
+phase-0 old "Team" wording. `_old_shortlist` is today's body moved verbatim and a flag-off test on a
+12-tool fixture asserts the exact list; the flag-on tests cover the cap, determinism, intent
+overflow, the disallowed tool and the domain match. `domains_of` is built from the published list,
+not the shortlist, so a domain whose tools were all cut is still visible; it is `()` when the flag
+is off. mypy reports only the 22 errors that pre-date this phase (none in the changed files).
 
 ### Phase 7 - Add the agent find-tools move and the domain scope
 

@@ -1,7 +1,8 @@
 # Concepts: domain-aware MCP servers behind a gateway
 
-Status: concepts and decisions (2026-12-02). Phases 2, 3, 4, 6, 7 and 8 are built (the active
-deliverable). Phase 5 (Code Mode) is deferred by plan §14.9 until a real client needs it.
+Status: concepts and decisions (2026-12-02). Phases 2, 3, 4, 5, 6, 7 and 8 are built (the active
+deliverable). Phase 5 (Code Mode) is opt-in through `--code-mode` / `TOOLS_MCP_CODE_MODE=1`, read-only,
+and off by default.
 Companion plan: `Docs/plan/mcp-domain-separation.md`.
 Scope: the tools service MCP surface (`services/tools`), its consumer in the agent
 (`services/agent`), and the configuration that connects them.
@@ -634,12 +635,12 @@ and the `spec_areas.content` shape is corrected in §2.3.
 The companion plan has been written to be reviewed on its own. The state at the last planning pass:
 
 1. The six independent lenses have run and their findings are folded in or recorded.
-2. Decisions 14.2 and 14.6 were resolved by phase 2, 14.5 by phase 8 and 14.4 by phase 4, and all
-   four are recorded as decided; 14.3 stays open until phase 5 starts, and phase 5 is deferred.
+2. Decisions 14.2 and 14.6 were resolved by phase 2, 14.5 by phase 8, 14.4 by phase 4 and 14.3 by
+   phase 5, and all are recorded as decided.
 3. Phase 2 is implemented (`3fe870a`, follow-up `fb8959c`) and phase 3 followed (`e502920`); phases
-   6 and 7 (`c645f89`, `1f7861c`) and phase 8 (`504b5d6`) are implemented, and phase 4 followed as an
-   opt-in `--domain` filter, so the active deliverable is complete. Code Mode (phase 5) stays
-   deferred.
+   6 and 7 (`c645f89`, `1f7861c`) and phase 8 (`504b5d6`) are implemented, then phase 4 added the
+   opt-in `--domain` filter and phase 5 the opt-in, read-only Code Mode, so the active deliverable is
+   complete.
 
 Phase 1 was committed (`3a769be`), phase 2 followed (`3fe870a`, `fb8959c`), then phase 3
 (`e502920`), then the active deliverable's agent and dashboard phases, and finally phase 4's opt-in
@@ -658,16 +659,20 @@ wins:
 2. **Saved AI areas vs raw tags.** Decided 2026-12-01 by phase 2: use the saved area name when it
    exists, else the tag/path label. `domain_source` is tool-wide: `areas` only when every name came
    from the saved row, else `tags`.
-3. **Writes through `invoke_tool`.** Keep read-only for now. Proposed: yes, for this whole plan.
+3. **Writes through `invoke_tool`.** Decided 2026-12-02 by phase 5: read-only for the lifetime of this
+   plan. `invoke_tool` requires a read annotation and an artifact whose every step is a read, and it
+   refuses anything else before a request.
 4. **Dedicated domain process.** Support `--domain` but do not use it in the shipped agent config.
-   Proposed: yes.
-5. **Dashboard domain filter.** Add it in phase 8, not in the first migration. Proposed: yes.
+   Decided 2026-12-02 by phase 4.
+5. **Dashboard domain filter.** Add it in phase 8, not in the first migration. Decided 2026-12-02 by
+   phase 8.
 6. **Knowledge as an MCP domain.** Decided (Fork 2), not open: keep it behind `EvidenceProvider`.
    The plan's §14.7 records it as out of scope so the answer is findable.
 7. **Domain slug collisions.** Decided 2026-12-01 by phase 2: merge, keep the first step-order label,
    log `publication_domain_merged`. Do not suffix.
-8. **Code Mode timing.** Decided 2026-12-01: ship last and client-gated; phases 2, 3, 6, 7, 8 are the
-   deliverable.
+8. **Code Mode timing.** Decided 2026-12-01: ship last and client-gated. Updated 2026-12-02: phase 5
+   was directed for implementation and shipped opt-in, read-only and unused by the shipped agent
+   config.
 
 ---
 
@@ -685,8 +690,9 @@ wins:
   and the in-process domain registry.
 - **Domain module.** An immutable, in-process view of the tools in one domain. It has no credentials
   and no executor; every call goes through the publication boundary.
-- **Code Mode.** The optional `search_tools` / `describe_tool` / `invoke_tool` meta-tool interface.
-  It is routing, not arbitrary code execution.
+- **Code Mode.** The optional, read-only `search_tools` / `describe_tool` / `invoke_tool` meta-tool
+  interface, enabled by `--code-mode` or `TOOLS_MCP_CODE_MODE=1`. It is routing, not arbitrary code
+  execution, and it never writes.
 - **Native call.** A direct MCP `tools/call` for a published tool name, as used today.
 - **Publication.** The tools service record that exposes one exact artifact to MCP clients in one
   environment. It is the enforcement boundary.

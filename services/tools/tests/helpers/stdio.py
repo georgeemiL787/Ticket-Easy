@@ -70,8 +70,10 @@ def desk(request, tmp_path):
 
 
 @asynccontextmanager
-async def session(d, who, domain=None):
+async def session(d, who, domain=None, code_mode=False):
     extra = ["--domain", domain] if domain else []
+    if code_mode:
+        extra.append("--code-mode")
     params = StdioServerParameters(command=sys.executable, cwd=str(ROOT), env=dict(os.environ, PYTHONPATH=str(ROOT)),
                                    args=["-m", "tools_service.mcp_server", "--business-id", d.biz, "--identity", who, "--database", d.settings.database_path,
                                          "--connectors", d.settings.connectors_file, "--sandbox-hosts", d.settings.sandbox_hosts] + extra)

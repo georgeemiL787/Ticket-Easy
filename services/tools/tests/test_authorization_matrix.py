@@ -30,8 +30,10 @@ from helpers.desk import (
     review_and_build,
     review_and_build_policy,
 )
-from helpers.publication import RevisingDesk, publish, with_evidence
+from helpers.publication import RevisingDesk, publish, read_evidence, read_only_artifact, with_evidence
+from tools_service import publishing
 from tools_service.config import AppError
+from tools_service.mcp_gateway import McpGateway
 from tools_service.mcp_server import client_context
 from tools_service.models import PublicationDisableSubmission
 
@@ -51,6 +53,10 @@ ROWS = {
     "MCP-08": "client_context accepts only a dict context and a bounded printable ASCII idempotency key",
     "MCP-09": "production calls refuse missing, undeclared and invalid context before any request",
     "MCP-10": "a production call runs as the service identity and is scoped to the verified customer",
+    "MCP-11": "code-mode invoke_tool cannot use arguments to change identity or context",
+    "MCP-12": "code-mode invoke_tool cannot reach a disabled publication or another business",
+    "MCP-13": "code-mode search_tools lists only the tools this process identity may call",
+    "MCP-14": "code-mode invoke_tool refuses a write before any request",
     "BE-01": "promotion refuses a missing or wrong admin token",
     "BE-02": "promotion succeeds with the admin token",
     "BE-03": "rollback refuses a missing or wrong admin token and succeeds with it",
@@ -355,6 +361,49 @@ def test_mcp10_production_runs_as_the_service_identity_and_is_scoped_to_the_cust
     ]
     assert [e["identity"] for e in executions] == ["service", "service"]
     assert all("context_sha256" in e["report"] for e in executions)
+
+
+# ---- MCP-11..MCP-14: Code Mode stays read-only and inside the same boundary ----
+
+
+def test_mcp11_to_mcp14_code_mode_is_read_only_and_scoped(desk):
+    d = desk
+    gateway = McpGateway(d.service, d.business, "alice", code_mode=True)
+    before = len(d.state()["requests"])
+
+    # MCP-14: the published desk tool writes, so invoke_tool refuses it before any execution.
+    refused = gateway.call_tool("invoke_tool", {"name": d.tool, "arguments": arguments(d, "alice")})
+    assert refused["status"] == "rejected" and refused["error"]["code"] == "code_mode_read_only"
+    assert len(d.state()["requests"]) == before
+
+    # MCP-13: an identity with no connector sees nothing, while alice sees exactly her published tool.
+    found = gateway.call_tool("search_tools", {"query": d.tool})
+    assert [tool["name"] for tool in found["output"]["tools"]] == [d.tool]
+    carol = McpGateway(d.service, d.business, "carol", code_mode=True)
+    assert carol.call_tool("search_tools", {"query": ""})["output"]["tools"] == []
+
+    # A real read tool for the argument and publication-state rows.
+    artifact = read_only_artifact(d)
+    name = publishing.tool_name(artifact["id"], artifact["content"])
+    read_evidence(d, artifact)
+    publication = publish(d, artifact["id"]).json()
+    read_gateway = McpGateway(d.service, d.business, "alice", code_mode=True)
+    booking = dict(booking_reference=d.booking["alice"]["ref"])
+
+    # MCP-11: arguments named identity/token/context cannot select another caller.
+    for injected in (dict(identity="bob"), dict(token=d.people["bob"]["token"]), {d.ctx: d.people["bob"]["id"]}):
+        envelope = read_gateway.call_tool("invoke_tool", {"name": name, "arguments": dict(booking, **injected)})
+        assert envelope["status"] == "rejected" and envelope["error"]["code"] == "invalid_arguments"
+    assert len(d.state()["requests"]) == before
+
+    # MCP-12: another business has no such tool, and a disabled publication disappears without a restart.
+    outside = McpGateway(d.service, "another-business", "alice", code_mode=True)
+    envelope = outside.call_tool("invoke_tool", {"name": name, "arguments": booking})
+    assert envelope["status"] == "rejected" and envelope["error"]["code"] == "tool_not_published"
+    d.service.disable_publication(publication["id"], PublicationDisableSubmission(note="matrix code mode"))
+    envelope = read_gateway.call_tool("invoke_tool", {"name": name, "arguments": booking})
+    assert envelope["status"] == "rejected" and envelope["error"]["code"] == "tool_not_published"
+    assert len(d.state()["requests"]) == before
 
 
 # ---- BE-01..BE-06: the backend admin boundary ----

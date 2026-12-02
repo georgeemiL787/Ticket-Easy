@@ -1,9 +1,10 @@
 # Plan: domain-aware MCP servers behind a gateway
 
-Status: active deliverable complete (2026-12-02). Phases 2, 3, 4, 6, 7 and 8 are implemented.
-Phase 5 (Code Mode) is deferred by decision 14.9 until a real client needs it. Read the whole file
-before starting a phase. Each later phase starts only after this plan and
-`Docs/plan/mcp-domain-separation-concepts.md` are approved for that phase.
+Status: active deliverable complete and the optional flags shipped (2026-12-02). Phases 2, 3, 4,
+5, 6, 7 and 8 are implemented. Phase 5 (Code Mode) is opt-in through `--code-mode` /
+`TOOLS_MCP_CODE_MODE=1` and off by default. Read the whole file before starting a phase. Each later
+phase starts only after this plan and `Docs/plan/mcp-domain-separation-concepts.md` are approved for
+that phase.
 
 Built state:
 
@@ -14,7 +15,7 @@ Built state:
 | 2 Derive and persist publication domains | done | `3fe870a`, follow-up `fb8959c`; tools `774 passed, 1 failed` (the same route-count drift) |
 | 3 Gateway extraction | done | `e502920`; tools `781 passed, 1 failed` (the same route-count drift) |
 | 4 `--domain` filter | done | `feat(tools): add an optional domain filter to the MCP gateway`; tools `789 passed, 1 failed` (the same route-count drift) |
-| 5 Code Mode | deferred by §14.9 | — |
+| 5 Code Mode | done | `feat(tools): add opt-in read-only Code Mode meta-tools`; off by default; tools `837 passed, 1 failed` (the same route-count drift) |
 | 6 Carry domains and rank the shortlist | done | `c645f89`; agent `4283 passed, 1 failed` (the same old group-name wording in a V5 report) |
 | 7 Find-tools and domain scope | done | `1f7861c`; agent `4307 passed, 1 failed` (the same pre-existing wording failure in a V5 report) |
 | 8 Backfill, dashboard badge, docs | done | `504b5d6`; tools `786 passed, 1 failed` (the same route-count drift) |
@@ -62,8 +63,8 @@ config at startup, and every list and call re-checks the publication through `ch
 separate production mode reads the verified customer from `_meta.ticketeasy`. Areas already exist and
 are derived from the API's tags/paths; publications gained a derived `domain_id` in phase 2. The
 agent receives the published list, shows the planner a menu built by `_shortlist`, and `look_up`
-re-checks publication, permission, read-only, schema and identity. Code Mode, `--domain` and the
-agent search move do not exist yet.
+re-checks publication, permission, read-only, schema and identity. Phases 2-8 add the domain label,
+`--domain`, Code Mode and the agent search move without changing that boundary.
 
 The main existing anchors are:
 
@@ -103,7 +104,8 @@ Terms used with a specific meaning in this plan:
 - **Wire meta**: the keys on `_meta.tools` in a tool definition: `domain`, `domain_label`,
   `domain_source`, `domains` (§6.3).
 - **Code Mode**: the optional, read-only `search_tools` / `describe_tool` / `invoke_tool` meta-tools
-  in §4.4. It is not arbitrary code execution and it is deferred by §14.9.
+  in §4.4. It is not arbitrary code execution; it is off by default and §14.9 records its opt-in
+  shipment.
 - **Intent**: a tenant-configured request type; its `kind` is lookup, action or knowledge, and an
   action intent names the tool that performs it. The reader is the understanding stage that maps a
   customer message to intents.
@@ -534,11 +536,10 @@ Change `tool(pub, content, domain=None)`:
 Purpose: the in-process gateway. It replaces the handler bodies that currently live in
 `mcp_server.py`, without changing the protocol.
 
-Phase 3 builds the native part only: `DomainModule`, `DomainRegistry.reload/tools/find`,
-`McpGateway` with `list_tools`/`call_tool`, and the `mcp_gateway_start`/`mcp_gateway_list` logs. The
-`META_TOOLS`/`META_LIMIT` constants, `DomainRegistry.search`, the `code_mode` parameter and the
-meta-tool handlers below belong to phase 5, which is deferred; they are kept in this section so the
-design is reviewable, not because phase 3 ships them.
+Phase 3 built the native part only: `DomainModule`, `DomainRegistry.reload/tools/find`,
+`McpGateway` with `list_tools`/`call_tool`, and the `mcp_gateway_start`/`mcp_gateway_list` logs. Phase
+5 adds the `META_TOOLS`/`META_LIMIT` constants, `DomainRegistry.search`, the `code_mode` parameter and
+the meta-tool handlers below. They are off by default and enabled by `--code-mode`.
 
 Public surface:
 
@@ -716,7 +717,8 @@ plan.
 
 Phase 3 implements items 1-2 and the startup/list logs. Phase 4 implements `--domain` (item 3, the
 domain part), the domain startup fields and the empty-domain warning (item 4, the domain part), and
-item 6. `--code-mode` (item 3, the Code Mode part) and item 5 belong to phase 5 and are deferred.
+item 6. Phase 5 implements `--code-mode` (item 3, the Code Mode part) and item 5; the flag is opt-in
+and off by default.
 
 Changes:
 
@@ -1311,6 +1313,9 @@ domain flag.
   second, independent guard against a mislabelled artifact.
 - If the annotation is missing or any step fails either check, it treats the tool as a write and
   refuses (fail closed).
+- It re-reads the artifact named by the published definition and refuses if the artifact is missing,
+  unreadable, or its current `sha256` no longer matches the published `artifact_sha256`. A definition
+  that changed after it was listed therefore cannot turn a read into a write.
 - It calls `service.invoke_published`, not the executor directly. The publication re-check, identity,
   schema validation, access enforcement, rate limits, and audit record all still apply.
 - It cannot choose a customer, identity, credential, or connector through `arguments`. On a
@@ -1441,15 +1446,16 @@ on a tenant that happens to be large: no current tenant has 11+ **allowed** read
 | `test_domain_filter_lists_only_its_tools` | `--domain` list; `tools/list` names |
 | `test_domain_filter_refuses_a_native_call_outside` | `MCPError` `tool_not_published`; no backend request |
 | `test_domain_filter_does_not_change_identity` | Alice still sees Alice's tools; Bob still sees Bob's |
-| `test_code_mode_lists_three_meta_tools` | names and `read_only_hint` |
-| `test_search_finds_a_tool_outside_a_small_page` | query match; bounded result; no execution |
-| `test_describe_returns_the_native_schema` | input/output schema and `_meta.tools` |
-| `test_invoke_read_runs_through_the_publication` | one backend request; envelope matches a native call |
+| `test_code_mode_lists_the_native_tools_then_the_meta_tools` | names and `read_only_hint` |
+| `test_search_finds_and_pages_without_executing_anything` (unit) | query match; bounded, paged result; no execution |
+| `test_search_and_describe_return_published_tools_without_executing` (stdio) | input schema and `_meta.tools`; request count unchanged |
+| `test_invoke_read_runs_through_the_publication_and_records_its_channel` | one backend execution; envelope matches a native call; audit channel |
 | `test_invoke_write_is_refused_without_a_request` | `code_mode_read_only`; request count unchanged |
-| `test_disabled_publication_disappears_from_search_and_invoke` | disable, then both fail; no restart |
+| `test_invoke_fails_closed_when_the_annotation_and_the_artifact_disagree` (unit) | forged annotation, non-read step, or hash mismatch is refused |
+| `test_a_disabled_publication_disappears_from_search_and_invoke` | disable, then both fail; no restart |
 | `test_code_mode_off_refuses_meta_tool_names` | `tool_not_published` |
-| `test_native_unknown_tool_is_an_mcp_error_and_meta_unknown_is_an_envelope` | the two wire shapes for the same code |
-| `test_code_mode_invoke_records_its_channel` | the audit/execution row says `mcp_code_mode` |
+| `test_native_unknown_is_an_mcp_error_and_meta_unknown_is_an_envelope` | the two wire shapes for the same code |
+| `test_invoke_read_runs_through_the_publication_and_records_its_channel` | the audit/execution row says `mcp_code_mode` |
 
 `services/tools/tests/test_mcp_stdio.py` already gained the wire assertion in phase 2
 (`tool.meta["tools"]["domain"]` and the `domain_source` value); do not duplicate it.
@@ -1545,7 +1551,7 @@ Extend `services/agent/tests/unit/agent/test_loop.py`:
 
 ### 8.9 Manual and end-to-end
 
-After phase 5 (only if the deferred Code Mode ships):
+After phase 5 (Code Mode is opt-in, so run this only when it is enabled):
 
 ```text
 cd services/tools
@@ -1585,7 +1591,7 @@ in the read result.
    SELECT domain_id, COUNT(*) FROM publications WHERE status='published' GROUP BY domain_id;
    ```
 5. Only then scope a process with `--domain` (phase 4), and only when a client needs it. Code Mode
-   (`--code-mode`, phase 5) stays deferred by §14.9.
+   (`--code-mode`, phase 5) is opt-in, read-only, and off unless the operator enables it.
 
 ### 9.2 Backfill safety
 
@@ -1621,7 +1627,7 @@ to those phases so an operator does not have to hold two sequences in their head
 | Migration + derivation + metadata | 2 | Done (`3fe870a`, `fb8959c`); tools 774 passed, 1 pre-existing failure |
 | Gateway extraction, no new flags | 3 | Done (`e502920`); same wire, full tools suite green except the pre-existing route-count drift |
 | `--domain` | 4 | Done; opt-in and unused by the shipped agent, which keeps one process per `(business, identity)` |
-| `--code-mode` | 5 | Deferred by §14.9; read-only; no write allowed |
+| `--code-mode` | 5 | Done; opt-in (`--code-mode` / `TOOLS_MCP_CODE_MODE=1`), read-only, no write allowed; unused by the shipped agent |
 | Agent domain metadata + ranking | 6 | Done (`c645f89`); `AGENT_TOOL_SEARCH=0` keeps the old menu; the same deployable unit as phase 7 |
 | Agent `find_tools` + `FocusDomain` | 7 | Done (`1f7861c`); same deployable unit as phase 6; one tenant in staging; traces show find then lookup; eval unchanged |
 | Backfill + dashboard badge + docs | 8 | Done (`504b5d6`); operator reviews the domain distribution; the `--domain` example landed with phase 4 |
@@ -1786,21 +1792,34 @@ Exit criteria, all met:
 Evidence: the focused gateway tests 9 passed, and the full tools suite ran `789 passed, 1 failed` in
 9m27s, the failure being the pre-existing route-count drift.
 
-### Phase 5 - Add opt-in Code Mode (deferred by §14.9; ship when a client needs it)
+### Phase 5 - Add opt-in read-only Code Mode
 
-Files: `mcp_gateway.py`, `mcp_server.py`, `config.py`, `test_mcp_gateway_stdio.py`,
-`test_authorization_matrix.py`, `Docs/reports/security_v5/authorization_matrix.md` (additive rows
-only; do not renumber existing rows).
+Files: `mcp_gateway.py`, `mcp_server.py`, `config.py`, `.env.example`,
+`test_mcp_gateway_stdio.py`, `test_authorization_matrix.py`,
+`Docs/reports/security_v5/authorization_matrix.md` (additive rows only; do not renumber existing
+rows), `README.md`, `Docs/INTEGRATION.md`.
 
 Commit: `feat(tools): add opt-in read-only Code Mode meta-tools`
 
-Exit criteria:
+Exit criteria, all met:
 
-- meta-tools are absent by default;
-- search/describe/invoke work when enabled;
-- invoke is read-only and refuses writes before any request;
-- disabled publications disappear from search and invoke;
-- `channel="mcp_code_mode"` is in the audit.
+- meta-tools are absent by default (`test_meta_tools_are_absent_and_refused_unless_code_mode_is_on`,
+  `test_code_mode_off_refuses_meta_tool_names`);
+- search/describe/invoke work when enabled
+  (`test_code_mode_lists_the_native_tools_then_the_meta_tools`,
+  `test_search_and_describe_return_published_tools_without_executing`);
+- invoke is read-only and refuses writes before any request
+  (`test_invoke_refuses_a_write_before_any_execution`, `test_invoke_write_is_refused_without_a_request`,
+  plus the fail-closed matrix in `test_invoke_fails_closed_when_the_annotation_and_the_artifact_disagree`);
+- disabled publications disappear from search and invoke
+  (`test_a_disabled_publication_disappears_from_search_and_invoke`);
+- `channel="mcp_code_mode"` is in the audit
+  (`test_invoke_read_runs_through_the_publication_and_records_its_channel`).
+
+Evidence: the focused gateway tests 35 passed (unit) and 20 passed (stdio); the explicit
+authorization rows MCP-11 to MCP-14 pass; the full tools suite ran `837 passed, 1 failed` in 13m21s,
+the failure being the same pre-existing route-count drift in `test_target_system.py` (25 routes
+detected, 23 expected). No agent code changed in this phase.
 
 ### Phase 6 - Carry domains and rank the agent shortlist
 
@@ -1855,8 +1874,8 @@ fits `MAX_RESULT_SHOWN`; a write it returns is still refused by `look_up`. A hid
 through search runs end to end, and the trace shows `find_tools`, `look_up`, `reply`. `FocusDomain`
 refuses a domain that is not in the view's `domains` and names the available ones; the focus is
 per turn and never stored on the session. The scorer fixture pins the documented weights (exact 100,
-prefix 60, name 15, title 8, description 2, capability/domain 5); phase 5's gateway scorer is
-deferred, so the same fixture is repeated in the tools-service suite when Code Mode lands.
+prefix 60, name 15, title 8, description 2, capability/domain 5). Phase 5's gateway scorer is
+additive and independent of the agent's; its own tests pin the Code Mode ranking and paging.
 
 ### Phase 8 - Backfill, dashboard badge, docs
 
@@ -1907,7 +1926,7 @@ Write down, but do not implement:
 
 ## 13. Acceptance criteria
 
-The active deliverable (phases 2, 3, 6, 7, 8) is complete when all of the following are true:
+The active deliverable (phases 2, 3, 4, 5, 6, 7, 8) is complete when all of the following are true:
 
 1. `python -m tools_service.mcp_server --business-id <id> --identity <name>` returns the same tool
    names, the same calls, the same errors and the same audit channel as at `c1fb4d5`. The one allowed
@@ -1932,8 +1951,9 @@ The active deliverable (phases 2, 3, 6, 7, 8) is complete when all of the follow
 
 Acceptance evidence (2026-12-02, head `ef31af8`):
 
-1. `test_mcp_gateway_stdio.py` pins the exact native list, no meta-tools, one call and the
-   `mcp_stdio` audit channel; `_meta.tools` only gains the four domain keys.
+1. `test_mcp_gateway_stdio.py` pins the exact native list, one call and the `mcp_stdio` audit
+   channel; with the flag unset it also pins that no meta-tools are listed, and `_meta.tools` only
+   gains the four domain keys.
 2. `tests/unit/adapters/test_tools_catalog.py` loads `services/agent/config/tools.example.json`
    unchanged, and the full agent suite passes.
 3. `test_publish_persists_domain_id` asserts a new publication's non-empty `domain_id`; a NULL row
@@ -1963,13 +1983,16 @@ Acceptance evidence for phase 4 (2026-12-02):
     `test_published_tools_carry_domain_and_filter_by_it` and
     `test_invoke_published_refuses_outside_domain`.
 
-Deferred with phase 5 (only when a real client needs it):
+Acceptance evidence for phase 5 (2026-12-02):
 
-12. `--code-mode` lists the native tools plus exactly three meta-tools; `search_tools` and
+12. Done. `--code-mode` lists the native tools plus exactly three meta-tools; `search_tools` and
     `describe_tool` are read-only; `invoke_tool` refuses writes before any request and routes reads
     through `invoke_published`, recording `channel="mcp_code_mode"`. A forged `annotations` or
     `_meta` in the request changes nothing; a native `tool_not_published` is an `MCPError` while a
-    meta-tool one is a rejected envelope.
+    meta-tool one is a rejected envelope. The additive authorization rows MCP-11 to MCP-14 cover the
+    Code Mode no-escalation, publication-state, list-scope and write-refusal checks. The full tools
+    suite at this head ran `837 passed, 1 failed` in 13m21s, the failure being the pre-existing
+    route-count drift; the agent suite is unchanged from phase 7 (`4307 passed, 1 failed`).
 
 ---
 
@@ -1981,10 +2004,10 @@ whole plan. Before the owning phase starts, its decision is recorded here as `De
 a phase whose decision is still unanswered **must not start** with its default silently in place.
 
 Status of each item: 14.2 and 14.6 were **decided 2026-12-01** by phase 2 as proposed; 14.1 and
-14.9 were **decided 2026-12-01** as proposed; 14.5 was **decided 2026-12-02** by phase 8 as
-proposed; 14.4 was **decided 2026-12-02** by phase 4 as proposed; 14.3 stays **open** (proposed
-default in force until phase 5 starts, and phase 5 is deferred); 14.7 is **decided** (Fork 2, out of
-scope); 14.8 is **decided** (no model-backed specialists in this plan).
+14.9 were **decided 2026-12-01** as proposed and 14.9 was updated by the phase-5 direction; 14.5 was
+**decided 2026-12-02** by phase 8 as proposed; 14.4 was **decided 2026-12-02** by phase 4 as
+proposed; 14.3 was **decided 2026-12-02** by phase 5 as proposed (read-only, no write path); 14.7 is
+**decided** (Fork 2, out of scope); 14.8 is **decided** (no model-backed specialists in this plan).
 
 ### 14.1 Primary domain vs all domains (phase 2) - DECIDED
 
@@ -2009,9 +2032,13 @@ name came from the saved row, otherwise `tags` as soon as any step fell back.
 - **Why the default:** the owner's area name is the language the dashboard already shows. The raw
   tag is the fallback, not the primary. Phase 2 implements this in `domains.for_content`.
 
-### 14.3 Writes through `invoke_tool` (phase 5)
+### 14.3 Writes through `invoke_tool` (phase 5) - DECIDED
 
-- **Proposed:** never in this plan. `invoke_tool` is read-only for the lifetime of this plan.
+**Decided 2026-12-02:** never in this plan. `invoke_tool` is read-only for the lifetime of this plan:
+it requires `read_only_hint=true` and an artifact whose every step is `GET`/`HEAD`/`OPTIONS` with
+`effect=read`, and it refuses anything else with `code_mode_read_only` before a request. Phase 5
+implements this and adds no write flag.
+
 - **Alternative:** a flag that allows writes for a trusted client.
 - **Why the default:** a direct write bypasses the agent's confirmation, policy, ownership, and
   result-verification gates. A flag would make that bypass one environment variable away. If it is
@@ -2076,7 +2103,9 @@ needs them, in their own commits. Nothing is removed from this plan: the design 
 here so the work is ready, and `--domain` may still ship early because it is small and read-only.
 
 **Update 2026-12-02:** `--domain` (phase 4) shipped early under that allowance; it is opt-in and the
-agent config does not use it. Code Mode (phase 5) remains deferred.
+agent config does not use it. Code Mode (phase 5) was then directed for implementation, and it ships
+opt-in and read-only under §14.3: off unless `--code-mode` or `TOOLS_MCP_CODE_MODE=1` is set, with no
+write path and no change to the shipped agent config.
 
 - **Alternative:** build it now as planned, so the surface is ready.
 - **Why:** the plan itself says the agent will not enable `--code-mode` and that the intended

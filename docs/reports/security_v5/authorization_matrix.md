@@ -34,6 +34,10 @@ that sit between the agent and a generated tool, and that no prior matrix exerci
 | MCP-08 | Context parsing | Only a dict context and a bounded printable ASCII idempotency key are accepted | `test_mcp08_client_context_is_strict` (10 cases) | `client_context()` return value |
 | MCP-09 | Production call | Missing, undeclared and invalid context are refused before any request | `test_mcp09_production_refuses_missing_undeclared_and_invalid_context_before_any_request` | `context_missing` / `context_undeclared` / `context_invalid`; target request log unchanged |
 | MCP-10 | Production call | The call runs as the service identity and is scoped to the verified customer | `test_mcp10_production_runs_as_the_service_identity_and_is_scoped_to_the_customer` | `mcp_production` execution identities `service`; cross-customer write blocked with no target request |
+| MCP-11 | Code Mode invoke | `invoke_tool` arguments cannot change the caller's identity or context | `test_mcp11_to_mcp14_code_mode_is_read_only_and_scoped` | `invalid_arguments` before any request; no target write |
+| MCP-12 | Code Mode invoke | `invoke_tool` cannot reach a disabled publication or another business | `test_mcp11_to_mcp14_code_mode_is_read_only_and_scoped` | `tool_not_published` before any execution |
+| MCP-13 | Code Mode search | `search_tools` lists only the tools the process identity may call | `test_mcp11_to_mcp14_code_mode_is_read_only_and_scoped` | returned tool names; an unconfigured identity sees `[]` |
+| MCP-14 | Code Mode invoke | `invoke_tool` refuses a write tool before sending a request | `test_mcp11_to_mcp14_code_mode_is_read_only_and_scoped` | `code_mode_read_only`; target request log unchanged |
 | BE-01 | Promote | A missing or wrong admin token is refused | `test_be01_promotion_refuses_a_missing_or_wrong_admin_token` | HTTP 403 `admin_token_invalid`; no active promotion row |
 | BE-02 | Promote | The correct admin token promotes | `test_be02_promotion_succeeds_with_the_admin_token` | HTTP 200; publication `production_ready=true` |
 | BE-03 | Rollback | A missing or wrong token is refused; the correct token rolls back | `test_be03_rollback_refuses_a_missing_or_wrong_admin_token_and_succeeds_with_it` | HTTP 403 vs 200; promotion status `active` → `rolled_back` |
@@ -59,7 +63,7 @@ that sit between the agent and a generated tool, and that no prior matrix exerci
 
 ```text
 services/tools/.venv/Scripts/python.exe -m pytest tests/test_authorization_matrix.py -q
-# expected: 26 passed (16 rows; MCP-08 is 10 parametrized cases, MCP-09 loops four contexts)
+# expected: 27 passed (20 rows; MCP-08 is 10 parametrized cases, MCP-09 loops four contexts)
 ```
 
 The full tools suite and its one external failure (V-12, `test_target_system`, `D:\target-system` drift) are

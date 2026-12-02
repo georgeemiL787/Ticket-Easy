@@ -346,7 +346,7 @@ Tests of an older or different artifact never count.
   # one business only
   python -m tools_service.domains --database data/tools.sqlite3 --business-id <business-id> --apply
   ```
-- Rollback: the domain keys are additive. `AGENT_TOOL_SEARCH=0` keeps the agent's old tool menu; turning the flag on requires both phases 6 and 7. `--domain` is opt-in and unused by the shipped agent config; `--code-mode` stays deferred until a real client needs it.
+- Rollback: the domain keys are additive. `AGENT_TOOL_SEARCH=0` keeps the agent's old tool menu; turning the flag on requires both phases 6 and 7. `--domain` and `--code-mode` are opt-in and unused by the shipped agent config.
 
 `python -m tools_service.mcp_server` is a stdio server built on the official SDK (`mcp==2.2.0`, pinned in `pyproject.toml`; lowlevel `Server`). Protocol messages go to stdout and logs to stderr; httpx request logging is off because URLs carry record references. Behavior:
 
@@ -357,6 +357,7 @@ Tests of an older or different artifact never count.
 - **Delegation.** Calls go through `run_sandbox`, so every pre-flight check, enforcement and trace applies. They are recorded as executions with mode `mcp_sandbox`, carrying the publication id; audit reports keep output hashes only, while the caller receives the permitted outputs.
 - **Caller identity.** Each process is bound at startup to `--business-id` and `--identity` (a sandbox identity in the trusted connectors file). There is no shared mutable identity, and no tool argument can choose a user or credential (unknown arguments are rejected). This is a local development mechanism, not production authentication: run one process per test user.
 - **Optional domain scope.** `--domain <name-or-slug>` serves only publications whose computed domains include that value (`--domain Bookings` and `--domain bookings` are the same). A call outside the scope returns `tool_not_published` before any request; identity and publication rechecks are otherwise unchanged. A well-formed domain with no publications is an empty list, not a startup error. The flag is CLI-only; the agent still starts one process per `(business, identity)`, and `services/agent/config/tools.example.json` is unchanged (`tools.domains.example.json` next to it shows the flag).
+- **Optional read-only Code Mode.** `--code-mode` (or `TOOLS_MCP_CODE_MODE=1`; the CLI wins) adds exactly three meta-tools after the native list: `search_tools` (ranked summaries with `limit`/`offset`/`domain`), `describe_tool` (one native definition), and `invoke_tool` (one read tool). Search and describe never execute anything. `invoke_tool` calls the same publication path with audit channel `mcp_code_mode`, and refuses any tool unless its artifact has only `GET`/`HEAD`/`OPTIONS` steps with `effect=read`; a write, a missing annotation, or a mismatched artifact is refused with `code_mode_read_only` before any request. A process scoped with `--domain` cannot be widened by the `search_tools` domain argument. The three tools disappear when the flag is off; native calls are unchanged.
 
 ```powershell
 $env:PYTHONPATH="."; .\.venv\Scripts\python.exe -m tools_service.mcp_server --business-id <business-id> --identity alice `
@@ -364,6 +365,9 @@ $env:PYTHONPATH="."; .\.venv\Scripts\python.exe -m tools_service.mcp_server --bu
 # optional: serve one domain only (the label or its slug)
 $env:PYTHONPATH="."; .\.venv\Scripts\python.exe -m tools_service.mcp_server --business-id <business-id> --identity alice `
   --database data/mcp-desk.sqlite3 --connectors data/mcp-desk-connectors.json --sandbox-hosts 127.0.0.1:8004 --domain bookings
+# optional: add the read-only Code Mode meta-tools
+$env:PYTHONPATH="."; .\.venv\Scripts\python.exe -m tools_service.mcp_server --business-id <business-id> --identity alice `
+  --database data/mcp-desk.sqlite3 --connectors data/mcp-desk-connectors.json --sandbox-hosts 127.0.0.1:8004 --code-mode
 ```
 
 Client configuration (Cursor / Claude Desktop style; paths are examples):

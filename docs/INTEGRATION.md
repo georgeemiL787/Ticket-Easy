@@ -78,7 +78,10 @@ agent's menu, shortlist and planner prompt are unchanged unless `AGENT_TOOL_SEAR
 A process started with `--domain <name-or-slug>` lists and calls only that domain's publications; an
 out-of-scope call is `tool_not_published` before any request. The flag is opt-in and the shipped
 agent config does not use it (one process per `(business, identity)`); `services/agent/config/tools.domains.example.json`
-shows it. Code Mode (`--code-mode`) remains deferred.
+shows it. `--code-mode` (or `TOOLS_MCP_CODE_MODE=1`) adds three read-only meta-tools:
+`search_tools` and `describe_tool` only read the published list; `invoke_tool` runs a read through
+the same publication and executor path with audit channel `mcp_code_mode`, and refuses every write
+before any request. Both flags are off by default and compose; the agent config uses neither.
 
 ### Results (the tools service `status` → the agent)
 

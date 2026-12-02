@@ -49,6 +49,9 @@ class Settings(BaseSettings):
     openapi_fetch_timeout: float = 15
     connectors_file: str = ""
     sandbox_hosts: str = ""
+    # Code Mode meta-tools (search_tools, describe_tool, invoke_tool) over stdio. Read-only and off by default;
+    # --code-mode on the MCP command line wins over this setting.
+    mcp_code_mode: bool = False
     # Live Demo execution against an owner-configured real API (see README "Live Demo"). Off unless the operator turns it
     # on; then only hosts listed here (exact host:port) may be live connectors, and each must resolve to public addresses
     # unless it is also in live_demo_private_hosts (a narrow, explicit exception for a development network).

@@ -192,6 +192,8 @@ class ResolvedTool:
     read_only: bool | None = None
     environment: str | None = None  # sandbox | live_demo (the tools service's _meta.tools.environment)
     api_host: str | None = None  # live_demo: the real API's host
+    domain: str | None = None  # the publication's primary domain label (_meta.tools.domain)
+    domains: tuple[str, ...] = ()  # every domain the publication touches (_meta.tools.domains)
     problem: str | None = (
         None  # not_published | ambiguous | kind_mismatch | environment_not_allowed | no_spec | tools_unavailable
     )
@@ -237,7 +239,7 @@ class ToolCapabilities:
         served: list[ToolSpec] = [t for t in own if t.name not in binding.tools]
         for name in binding.tools:
             resolved = state.resolved.get(name)
-            spec = self._spec(tenant_id, name)
+            spec = self._spec(tenant_id, name, resolved)
             if resolved is not None and resolved.problem is None and spec is not None:
                 served.append(spec)
         return served
@@ -266,7 +268,7 @@ class ToolCapabilities:
             return _error(
                 "TOOL_NOT_PUBLISHED", f"{request.tool} has no usable the tools service sandbox publication ({why})"
             )
-        spec = self._spec(tenant_id, request.tool)
+        spec = self._spec(tenant_id, request.tool, resolved)
         production = resolved.environment == "production"
         if production:
             # One service credential serves every customer, so the VERIFIED customer (set by code, never by the model
@@ -417,14 +419,18 @@ class ToolCapabilities:
 
     # ---- internals ----
 
-    def _spec(self, tenant_id: str, name: str) -> ToolSpec | None:
+    def _spec(self, tenant_id: str, name: str, resolved: ResolvedTool | None = None) -> ToolSpec | None:
         """The business's own declaration of this tool: the binding's `spec`, else the simulated service's spec of that
-        name."""
+        name. The publication's domain is metadata, not a business declaration, so it is added to the copy."""
         bound = self.config.tenants[tenant_id].tools[name]
         if bound.spec is not None:
-            return ToolSpec.model_validate({"name": name, "capability": name, **bound.spec})
-        state = self._state.get(tenant_id)
-        return state.declared.get(name) if state is not None else None
+            spec: ToolSpec | None = ToolSpec.model_validate({"name": name, "capability": name, **bound.spec})
+        else:
+            state = self._state.get(tenant_id)
+            spec = state.declared.get(name) if state is not None else None
+        if spec is not None and resolved is not None:
+            return spec.model_copy(update={"domain": resolved.domain or ""})
+        return spec
 
     @staticmethod
     def _identity(binding: TenantBinding, request: ToolCallRequest, spec: ToolSpec | None) -> str | None:
@@ -515,6 +521,11 @@ def _resolve(name: str, bound: ToolBinding, tools: list[dict[str, Any]], spec: T
         read_only=read_only if isinstance(read_only, bool) else None,
     )
     resolved.environment, resolved.api_host = meta.get("environment"), meta.get("api_host")
+    domain = meta.get("domain")
+    resolved.domain = domain if isinstance(domain, str) and domain else None
+    found = meta.get("domains")
+    items = found if isinstance(found, list | tuple) else ([domain] if domain else [])
+    resolved.domains = tuple(str(item) for item in items if item)
     if not _usable(top[0], bound):
         resolved.problem = "environment_not_allowed"  # e.g. a Live Demo publication the operator has not allowed
     elif resolved.read_only is None or resolved.read_only != (spec.operation_kind == "read"):

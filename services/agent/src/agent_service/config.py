@@ -67,6 +67,7 @@ ENV_VARS: dict[str, str] = {
     "agent_mode": "AGENT_PLANNING_MODE",
     "agent_max_moves": "AGENT_PLANNING_MAX_MOVES",
     "agent_turn_timeout_s": "AGENT_PLANNING_TURN_TIMEOUT_S",
+    "tool_search": "AGENT_TOOL_SEARCH",
     "bundles": "AGENT_BUNDLES",
     "usage_log": "AGENT_USAGE_LOG",
     "usage_run_label": "AGENT_USAGE_RUN_LABEL",
@@ -194,6 +195,7 @@ class Settings(BaseModel):
     )
     agent_max_moves: int = Field(default=5, ge=1)  # asks of the planner per message, then the usual stages run
     agent_turn_timeout_s: float = Field(default=20.0, gt=0)  # seconds the agent loop may take for one message
+    tool_search: bool = False  # ranked shortlist + tool search (AGENT_TOOL_SEARCH); off keeps today's menu exactly
     roles: dict[str, RoleSettings] = Field(default_factory=dict)  # only the roles that have settings of their own
     fixed_today: date | None = None  # pins the date for demos and tests, e.g. 2026-09-28
     clock_ticks: bool = False  # with fixed_today: start on that day at noon, then keep running

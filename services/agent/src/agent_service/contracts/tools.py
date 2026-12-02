@@ -14,6 +14,7 @@ class ToolSpec(PlugModel):
     capability: str = Field(min_length=1)
     title: str = ""
     description: str = ""
+    domain: str = ""  # the publication's domain label (a discovery label, never an authorization boundary)
     operation_kind: OperationKind
     risk: RiskLevel = "medium"
     requires_identity: bool = True

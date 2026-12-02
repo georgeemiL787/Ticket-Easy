@@ -152,4 +152,5 @@ class Deps:
     agent_mode: AgentMode = "on"  # the service default; a tenant may set its own
     agent_max_moves: int = 5
     agent_turn_timeout_s: float = 20.0
+    tool_search: bool = False  # ranked shortlist and tool search (AGENT_TOOL_SEARCH); off keeps today's menu
     max_queued_runs: int = MAX_QUEUED_RUNS  # queued requests that may run after the first one, in a single turn

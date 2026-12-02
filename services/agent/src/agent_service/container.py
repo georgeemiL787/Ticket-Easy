@@ -260,6 +260,7 @@ def build_container(
             agent_mode=settings.agent_mode,
             agent_max_moves=settings.agent_max_moves,
             agent_turn_timeout_s=settings.agent_turn_timeout_s,
+            tool_search=settings.tool_search,
         ),
     )
 

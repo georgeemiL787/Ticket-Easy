@@ -18,6 +18,7 @@ Results go back to the picker as short redacted summaries: only the fields it ne
 """
 
 import json
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -39,10 +40,12 @@ from agent_service.domain.session import SessionState
 from agent_service.handoff.redaction import redact, redact_mapping
 from agent_service.knowledge import answers
 from agent_service.knowledge.agent import NotFound
+from agent_service.observability import get_logger
 from agent_service.turn.context import PlannedIntent, Step, TurnContext, locale_of
 from agent_service.understanding.rules import extract_order_ids
 from agent_service.understanding.text import normalize
 
+log = get_logger(__name__)
 HISTORY_MESSAGES = 6
 MAX_RESULT_CHARS = 1200
 PASSAGE_CHARS = 280
@@ -50,6 +53,12 @@ MAX_ORDERS_SHOWN = 10
 MAX_SEEN_IDS = 30
 MAX_PASSAGES_SHOWN = 3
 SHORTLIST_OVER = 10  # the tool menu is cut down to the reader's intents when there are more tools than this
+# The ranked shortlist's weights, highest first; the tool's name breaks ties.
+RANK_INTENT = 100
+RANK_OVERLAP = 15
+RANK_DOMAIN = 8
+RANK_READ = 5
+RANK_VERIFY = 2
 ORDER_FIELDS = ("order_id", "order_status", "placed_at", "delivered_at", "expected_delivery_date", "order_total")
 
 
@@ -266,6 +275,13 @@ def _shortlist(tools: dict[str, ToolSpec], ctx: TurnContext) -> list[ToolSpec]:
     allowed = [t for t in tools.values() if permissions.check_tool(ctx.tenant, t).allowed]
     if len(allowed) <= SHORTLIST_OVER:
         return allowed
+    if not ctx.deps.tool_search:
+        return _old_shortlist(allowed, ctx)
+    return _ranked_shortlist(allowed, ctx)
+
+
+def _old_shortlist(allowed: list[ToolSpec], ctx: TurnContext) -> list[ToolSpec]:
+    """Today's menu, unchanged: every read plus the reader's intent tools (the compatibility contract)."""
     wanted = {ctx.tenant.identity.verify_tool}
     for intent in ctx.understanding.intents if ctx.understanding else ():
         spec = ctx.tenant.intents.get(intent.name)
@@ -273,6 +289,66 @@ def _shortlist(tools: dict[str, ToolSpec], ctx: TurnContext) -> list[ToolSpec]:
             wanted |= {t for t in (spec.lookup_tool, spec.action_tool) if t}
     wanted |= {t.name for t in allowed if t.operation_kind == "read"}  # reads are cheap to show
     return [t for t in allowed if t.name in wanted]
+
+
+def _words(*texts: str) -> set[str]:
+    """The lowercased word tokens of the given texts, one letter words dropped as noise."""
+    return {word for text in texts for word in re.findall(r"\w+", normalize(text)) if len(word) > 1}
+
+
+def _score(tool: ToolSpec, wanted: set[str], verify: str, words: set[str], texts: list[str]) -> int:
+    """How well a tool matches this turn: intent membership, word overlap, domain, read, verification."""
+    score = RANK_INTENT if tool.name in wanted else 0
+    score += RANK_OVERLAP * len(_words(tool.name, tool.title, tool.description, tool.capability) & words)
+    domain = normalize(tool.domain)
+    if domain and any(domain in text for text in texts):
+        score += RANK_DOMAIN
+    if tool.operation_kind == "read":
+        score += RANK_READ
+    if tool.name == verify:
+        score += RANK_VERIFY
+    return score
+
+
+def _ranked_shortlist(allowed: list[ToolSpec], ctx: TurnContext) -> list[ToolSpec]:
+    """The flag-on menu: intent and verification tools always, then the best matches, capped at SHORTLIST_OVER.
+
+    Unlike the old menu it also scores reads, so a read can fall outside the cap and be found through find_tools
+    (phase 7). The flag is the consent to trade an unbounded menu for a bounded one plus search.
+    """
+    intent_names = [i.name for i in ctx.understanding.intents] if ctx.understanding else []
+    verify = ctx.tenant.identity.verify_tool
+    wanted = {verify}
+    for name in intent_names:
+        spec = ctx.tenant.intents.get(name)
+        if spec is not None:
+            wanted |= {t for t in (spec.lookup_tool, spec.action_tool) if t}
+    words = _words(ctx.text, *intent_names)
+    texts = [normalize(ctx.text), *(normalize(name) for name in intent_names)]
+    scores = {t.name: _score(t, wanted, verify, words, texts) for t in allowed}
+    ranked = sorted(allowed, key=lambda t: (-scores[t.name], t.name))
+
+    kept = {t.name: t for t in ranked if t.name in wanted}
+    if len(kept) > SHORTLIST_OVER:  # the cap is soft: an intent tool must stay reachable through its intent
+        log.warning("shortlist_intent_overflow", tenant_id=ctx.tenant.tenant_id, tools=len(kept))
+        return [t for t in ranked if t.name in kept]
+    for t in ranked:
+        if len(kept) >= SHORTLIST_OVER:
+            break
+        if t.name not in kept and scores[t.name] > 0:
+            kept[t.name] = t
+    if len(kept) < SHORTLIST_OVER:  # never an artificially short menu: fill with reads, by name
+        for t in sorted(allowed, key=lambda t: t.name):
+            if len(kept) >= SHORTLIST_OVER:
+                break
+            if t.operation_kind == "read" and t.name not in kept:
+                kept[t.name] = t
+    return [t for t in ranked if t.name in kept]
+
+
+def domains_of(tools: dict[str, ToolSpec]) -> tuple[str, ...]:
+    """Every published domain, sorted; a tool without one is in "general" (a blank domain is never invisible)."""
+    return tuple(sorted({t.domain or "general" for t in tools.values()}))
 
 
 async def build_view(ctx: TurnContext, refused: str | None, moves: list[Any]) -> AgentView:
@@ -286,6 +362,7 @@ async def build_view(ctx: TurnContext, refused: str | None, moves: list[Any]) ->
             name=t.name,
             description=t.description or t.title,
             kind="read" if t.operation_kind == "read" else "write",
+            domain=t.domain or "general",
             arguments=t.input_schema,
         )
         for t in _shortlist(tools, ctx)
@@ -329,6 +406,8 @@ async def build_view(ctx: TurnContext, refused: str | None, moves: list[Any]) ->
         questions_asked=session.agent_questions,
         frustration_strikes=session.frustration_strikes,
         tools=menu,
+        tool_search=ctx.deps.tool_search,
+        domains=domains_of(tools) if ctx.deps.tool_search else (),
         actions=actions,
         plan=session.agent_plan,
         moves=list(moves),

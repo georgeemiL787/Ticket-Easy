@@ -16,6 +16,14 @@ def test_tool_spec_defaults_are_fail_safe() -> None:
     spec = ToolSpec.model_validate({"name": "t1", "capability": "create_refund", "operation_kind": "create"})
     assert spec.requires_identity and spec.exposes_personal_data
     assert spec.risk == "medium" and not spec.human_only and spec.enabled
+    assert spec.domain == ""  # an old declaration, or one from an older tools service, still validates
+
+
+def test_tool_spec_domain_round_trips() -> None:
+    spec = ToolSpec.model_validate({"name": "t", "capability": "c", "operation_kind": "read", "domain": "orders"})
+    assert spec.domain == "orders"
+    assert ToolSpec.model_validate(spec.model_dump()).domain == "orders"
+    assert spec.model_copy(update={"domain": "refunds"}).domain == "refunds"
 
 
 def test_tool_spec_ignores_unknown_fields_but_rejects_bad_kind() -> None:

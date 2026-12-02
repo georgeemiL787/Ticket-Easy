@@ -41,7 +41,15 @@ Made = Callable[..., ToolCapabilities]
 
 
 def tool_def(
-    name: str, proposal: str, version: int = 1, *, read_only: bool = True, sandbox: bool = True, live: bool = False
+    name: str,
+    proposal: str,
+    version: int = 1,
+    *,
+    read_only: bool = True,
+    sandbox: bool = True,
+    live: bool = False,
+    domain: str | None = None,
+    domains: list[str] | None = None,
 ) -> dict[str, Any]:
     meta = {
         "publication_id": f"pub-{name}", "artifact_id": f"art-{name}", "artifact_sha256": "ab" * 32,
@@ -50,6 +58,10 @@ def tool_def(
     }  # fmt: skip
     if live:
         meta["api_host"] = "api.example.com"
+    if domain is not None:
+        meta["domain"] = domain
+    if domains is not None:
+        meta["domains"] = domains
     schema = {"type": "object", "properties": {"order_id": {"type": "string"}}, "additionalProperties": False}
     return {
         "name": name, "title": name, "description": "sandbox-only", "annotations": {"readOnlyHint": read_only},
@@ -153,6 +165,27 @@ async def test_a_published_tool_is_served_with_the_businesss_own_spec_and_unboun
     state = client.status(T)
     assert state is not None and state.resolved["get_order"].published_tool == "order_v2_aa"  # newest version
     assert state.resolved["apply_voucher"].problem == "not_published"
+
+
+async def test_a_publications_domain_becomes_the_tool_spec_domain(fake: Fake, made: Made) -> None:
+    fake.publish(
+        tool_def("order_v1_aa", GET_ORDER_PROPOSAL, domain="orders", domains=["orders", "customers"]),
+    )
+    client = made()
+    tools = {t.name: t for t in await client.list_tools(T)}
+    assert tools["get_order"].domain == "orders"
+    assert tools["get_order"].operation_kind == "read"  # the business's own declaration still wins
+    state = client.status(T)
+    assert state is not None and state.resolved["get_order"].domains == ("orders", "customers")
+
+
+async def test_a_publication_without_a_domain_leaves_the_spec_domain_empty(fake: Fake, made: Made) -> None:
+    fake.publish(tool_def("order_v1_aa", GET_ORDER_PROPOSAL))
+    client = made()
+    tools = {t.name: t for t in await client.list_tools(T)}
+    assert tools["get_order"].domain == ""
+    state = client.status(T)
+    assert state is not None and state.resolved["get_order"].domains == ()
 
 
 @pytest.mark.parametrize(

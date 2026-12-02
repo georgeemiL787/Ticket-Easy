@@ -111,6 +111,7 @@ class Orchestrator:
         agent_mode: AgentMode = "on",
         agent_max_moves: int = 5,
         agent_turn_timeout_s: float = 20.0,
+        tool_search: bool = False,
     ) -> None:
         self._tenants = tenants
         self._events = events
@@ -139,6 +140,7 @@ class Orchestrator:
             agent_mode=agent_mode,
             agent_max_moves=agent_max_moves,
             agent_turn_timeout_s=agent_turn_timeout_s,
+            tool_search=tool_search,
         )
 
     def set_agent(self, *, mode: AgentMode | None = None, planner: Planner | None = None) -> None:

@@ -119,6 +119,7 @@ class ToolMenuEntry(FrozenModel):
     name: str
     description: str = ""
     kind: Literal["read", "write"]
+    domain: str = ""  # a discovery label; the menu always shows a name ("general" when the publication has none)
     arguments: dict[str, Any] = Field(default_factory=dict)  # the tool's input schema
 
 
@@ -165,6 +166,8 @@ class AgentView(FrozenModel):
     questions_asked: int = 0  # questions asked to the customer since the last answer or action
     frustration_strikes: int = 0  # very frustrated messages in a row (the first one was apologised to)
     tools: list[ToolMenuEntry] = Field(default_factory=list)
+    tool_search: bool = False  # the ranked shortlist and the find-tools move are on (AGENT_TOOL_SEARCH)
+    domains: tuple[str, ...] = ()  # every published domain, sorted; empty when tool search is off
     actions: list[ActionMenuEntry] = Field(default_factory=list)
     plan: AgentPlan | None = None
     moves: list["AgentStepRecord"] = Field(default_factory=list)  # the moves already made this turn, with results

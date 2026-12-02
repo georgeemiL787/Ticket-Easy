@@ -13,6 +13,7 @@ def test_defaults() -> None:
     assert s.ollama_url == "http://127.0.0.1:11434" and s.ollama_model == "qwen3:8b"
     assert s.openrouter_api_key is None and s.llm_model is None and s.fixed_today is None
     assert s.llm_timeout_s == 20.0 and s.capability_ttl_s == 60.0 and s.log_json is True
+    assert s.tool_search is False  # the ranked menu and tool search stay off until an operator opts in
     assert s.config_dir == PROJECT_ROOT / "config" / "tenants"
     assert s.data_dir == PROJECT_ROOT / "data" and s.fixtures_dir == PROJECT_ROOT / "fixtures"
     assert (PROJECT_ROOT / "pyproject.toml").is_file()  # PROJECT_ROOT really is the agent service folder
@@ -36,6 +37,7 @@ def test_every_variable_is_read() -> None:
             "AGENT_FIXED_TODAY": "2026-09-28",
             "AGENT_CAPABILITY_TTL_S": "5",
             "AGENT_LOG_JSON": "false",
+            "AGENT_TOOL_SEARCH": "1",
         }
     )
     assert s.backends == "live" and s.store == "sqlite" and s.llm == "openrouter"
@@ -45,6 +47,7 @@ def test_every_variable_is_read() -> None:
     assert s.openrouter_api_key is not None and s.openrouter_api_key.get_secret_value() == "sk-or-secret"
     assert s.llm_model == "some/model" and s.llm_timeout_s == 7.5 and s.capability_ttl_s == 5.0
     assert s.fixed_today == date(2026, 9, 28) and s.log_json is False
+    assert s.tool_search is True
 
 
 def test_empty_and_blank_values_count_as_not_set() -> None:

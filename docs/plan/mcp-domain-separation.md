@@ -1,7 +1,7 @@
 # Plan: domain-aware MCP servers behind a gateway
 
-Status: implementing (2026-12-01). Phase 2 is implemented; phase 3 is done. Phases 4 and 5 are
-deferred by decision 14.9 until a real client needs them; phases 6-8 are not started. Read the whole
+Status: implementing (2026-12-02). Phases 2, 3, 6 and 7 are implemented. Phases 4 and 5 are
+deferred by decision 14.9 until a real client needs them; phase 8 is not started. Read the whole
 file before starting a phase. Each later phase starts only after this plan and
 `Docs/plan/mcp-domain-separation-concepts.md` are approved for that phase.
 
@@ -15,7 +15,8 @@ Built state:
 | 3 Gateway extraction | done | `e502920`; tools `781 passed, 1 failed` (the same route-count drift) |
 | 4-5 `--domain`, Code Mode | deferred by §14.9 | — |
 | 6 Carry domains and rank the shortlist | done | `c645f89`; agent `4283 passed, 1 failed` (the same old "Team" wording in a V5 report) |
-| 7-8 Find-tools, backfill, docs | not started | — |
+| 7 Find-tools and domain scope | done | `1f7861c`; agent `4307 passed, 1 failed` (the same pre-existing wording failure in a V5 report) |
+| 8 Backfill, dashboard badge, docs | not started | — |
 
 Review status (2026-12-01): all six independent review lenses completed. Their reports are in
 `Docs/plan/mcp-domain-separation-review.md` §7-§12, each with a disposition. The open items that must
@@ -1619,7 +1620,7 @@ to those phases so an operator does not have to hold two sequences in their head
 | `--domain` | 4 | Deferred by §14.9; enable only when a real client needs it |
 | `--code-mode` | 5 | Deferred by §14.9; read-only; no write allowed |
 | Agent domain metadata + ranking | 6 | `AGENT_TOOL_SEARCH=0`; catalog and shortlist tests green. Do not enable the flag until phase 7 is also present |
-| Agent `find_tools` + `FocusDomain` | 7 | Same deployable unit as phase 6; one tenant in staging; traces show find then lookup; eval unchanged |
+| Agent `find_tools` + `FocusDomain` | 7 | Done (`1f7861c`); same deployable unit as phase 6; one tenant in staging; traces show find then lookup; eval unchanged |
 | Backfill + dashboard badge + docs | 8 | Operator reviews the domain distribution; `--domain` example only if phase 4 shipped |
 | Deferred work | 9 | Not in this branch |
 | Default changes | phase 2 only | Additive domain keys and the `domain_id` column; everything in phases 4-8 is flag-gated. Any other default change needs a new review |
@@ -1829,6 +1830,19 @@ Exit criteria:
 - `FocusDomain` narrows the next menu to that domain; a domain not in `domains` is refused with the
   available ones named; the focus is per turn, not per session;
 - `FocusDomain` in the same commit as `find_tools`, both behind `AGENT_TOOL_SEARCH`.
+
+Evidence: `test_tool_search.py` 23 passed; the targeted planner/reads/loop suite 125 passed; the
+full agent suite `4307 passed, 1 failed` in 3m34s, the failure being the same pre-existing wording
+check as phase 6.
+mypy reports the same 22 errors as the phase-6 baseline, none in the changed files. The flag-off
+`<tools>` JSON is pinned byte-identical and `SCHEMA_HINT` is pinned unchanged. `find_tools` is capped
+at two per turn, refused when the flag is off, returns no disallowed tool, and its worst-case result
+fits `MAX_RESULT_SHOWN`; a write it returns is still refused by `look_up`. A hidden read found
+through search runs end to end, and the trace shows `find_tools`, `look_up`, `reply`. `FocusDomain`
+refuses a domain that is not in the view's `domains` and names the available ones; the focus is
+per turn and never stored on the session. The scorer fixture pins the documented weights (exact 100,
+prefix 60, name 15, title 8, description 2, capability/domain 5); phase 5's gateway scorer is
+deferred, so the same fixture is repeated in the tools-service suite when Code Mode lands.
 
 ### Phase 8 - Backfill, dashboard badge, docs
 

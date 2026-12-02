@@ -1,8 +1,8 @@
 # Plan: domain-aware MCP servers behind a gateway
 
-Status: implementing (2026-12-02). Phases 2, 3, 6 and 7 are implemented. Phases 4 and 5 are
-deferred by decision 14.9 until a real client needs them; phase 8 is not started. Read the whole
-file before starting a phase. Each later phase starts only after this plan and
+Status: implementing (2026-12-02). Phases 2, 3, 6, 7 and 8 are implemented. Phases 4 and 5 are
+deferred by decision 14.9 until a real client needs them. Read the whole file before starting a
+phase. Each later phase starts only after this plan and
 `Docs/plan/mcp-domain-separation-concepts.md` are approved for that phase.
 
 Built state:
@@ -16,7 +16,7 @@ Built state:
 | 4-5 `--domain`, Code Mode | deferred by §14.9 | — |
 | 6 Carry domains and rank the shortlist | done | `c645f89`; agent `4283 passed, 1 failed` (the same old "Team" wording in a V5 report) |
 | 7 Find-tools and domain scope | done | `1f7861c`; agent `4307 passed, 1 failed` (the same pre-existing wording failure in a V5 report) |
-| 8 Backfill, dashboard badge, docs | not started | — |
+| 8 Backfill, dashboard badge, docs | done | pending commit; tools suite green except the pre-existing route-count drift |
 
 Review status (2026-12-01): all six independent review lenses completed. Their reports are in
 `Docs/plan/mcp-domain-separation-review.md` §7-§12, each with a disposition. The open items that must
@@ -340,9 +340,8 @@ Existing publications have `domain_id IS NULL`. They are not broken:
 - `Publication.publication_view` derives the domain from the artifact content when the column is
   `NULL`.
 - `published_tools` and `invoke_published` use the same derivation for filtering.
-- A backfill command (phase 8, only if `--domain` ships) can write the derived value for reporting
-  and for faster future lists. The `backfill()` function exists since phase 2; the backfill is
-  optional for correctness.
+- A backfill command (phase 8) can write the derived value for reporting and for faster future
+  lists. The `backfill()` function exists since phase 2; the backfill is optional for correctness.
 
 ### 3.3 Why not a domain table
 
@@ -449,8 +448,8 @@ Derivation algorithm:
 - Iterate publications with `domain_id IS NULL` (optionally filtered by `business_id`).
 - Derive with `for_publication`.
 - With `apply=True`, `UPDATE publications SET domain_id=? WHERE id=? AND domain_id IS NULL`.
-- Return `[{id, tool_name, domain, applied}]` for the operator.
-- A CLI entry point at the bottom of the module (phase 8, only if `--domain` ships):
+- Return `[{id, tool_name, domain, label, source, applied}]` for the operator.
+- A CLI entry point at the bottom of the module (phase 8):
   `python -m tools_service.domains --database ... [--business-id ...] [--apply]`.
   It uses the same `Settings`/`Store` construction as `mcp_server.main`, but only for this command.
   Phase 2 ships the function without a CLI. The command fills only `NULL` rows; it cannot relabel an
@@ -1573,7 +1572,7 @@ in the read result.
 1. Ship the migration and the derivation code (phase 2, done). Existing rows are read correctly
    because derivation happens when `domain_id` is `NULL`.
 2. Run the tests on a copy of the real database.
-3. Optionally run the backfill, **only if its CLI shipped in phase 8**:
+3. Optionally run the backfill (its CLI ships in phase 8):
    ```text
    python -m tools_service.domains --database data/tools.sqlite3 --apply
    ```
@@ -1621,7 +1620,7 @@ to those phases so an operator does not have to hold two sequences in their head
 | `--code-mode` | 5 | Deferred by §14.9; read-only; no write allowed |
 | Agent domain metadata + ranking | 6 | `AGENT_TOOL_SEARCH=0`; catalog and shortlist tests green. Do not enable the flag until phase 7 is also present |
 | Agent `find_tools` + `FocusDomain` | 7 | Done (`1f7861c`); same deployable unit as phase 6; one tenant in staging; traces show find then lookup; eval unchanged |
-| Backfill + dashboard badge + docs | 8 | Operator reviews the domain distribution; `--domain` example only if phase 4 shipped |
+| Backfill + dashboard badge + docs | 8 | Done; operator reviews the domain distribution; no `--domain` example because phase 4 did not ship |
 | Deferred work | 9 | Not in this branch |
 | Default changes | phase 2 only | Additive domain keys and the `domain_id` column; everything in phases 4-8 is flag-gated. Any other default change needs a new review |
 

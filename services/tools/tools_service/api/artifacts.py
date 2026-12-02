@@ -35,8 +35,8 @@ def publish(aid:str,body:PublicationSubmission,service:ServiceDep):
 
 
 @router.get("/publications")
-def publications(service:ServiceDep,business_id:str|None=None):
-    return service.publications(business_id)
+def publications(service:ServiceDep,business_id:str|None=None,domain:str|None=None):
+    return service.publications(business_id,domain=domain)
 
 
 @router.get("/publications/{pub_id}")

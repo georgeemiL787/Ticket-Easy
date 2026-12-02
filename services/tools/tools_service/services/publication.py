@@ -55,6 +55,18 @@ class Publication:
             rows = [r for r in rows if wanted and wanted in r["domains"]]
         return rows
 
+    def published_domains(self, business_id):
+        """proposal_id -> {domain, label} from its latest published publication.
+
+        The business tools page needs a badge, not a full re-check of every publication's tests;
+        read-time derivation still applies to a row whose `domain_id` is NULL.
+        """
+        found = {}
+        for row in publications_repo.published(self.store, business_id):
+            info = domains.for_publication(self.store, self.building, row)
+            found[row["proposal_id"]] = dict(domain=info.primary, label=info.label)
+        return found
+
     def artifact_guidance(self, aid):
         """Ordered, actionable next steps for this artifact, plus any reason it can never run."""
         a = self.building.artifact(aid)

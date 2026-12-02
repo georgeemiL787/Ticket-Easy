@@ -92,7 +92,14 @@ class Service:
 
     def view(self, pid, version=None): return self.proposals.view(pid, version)
     def current_contents(self, business_id): return self.proposals.current_contents(business_id)
-    def existing_tools(self, business_id): return self.proposals.existing_tools(business_id)
+    def existing_tools(self, business_id):
+        tools = self.proposals.existing_tools(business_id)
+        domains = self.publishing.published_domains(business_id)
+        for tool in tools:
+            info = domains.get(tool["proposal_id"]) or {}
+            tool["domain"] = info.get("domain", "")
+            tool["domain_label"] = info.get("label", "")
+        return tools
 
     def model_run(self, business_id, kind, payload, output): return self.runs.model_run(business_id, kind, payload, output)
     def fail_run(self, run, exc): return self.runs.fail_run(run, exc)

@@ -117,10 +117,11 @@
 <h2>3. Your tools</h2>
 <article>
 {% if proposals %}
-<table><tr><th>Tool</th><th>Status</th><th>Built / published</th><th>What to do</th></tr>
+<table><tr><th>Tool</th><th>Status</th><th>Domain</th><th>Built / published</th><th>What to do</th></tr>
 {% for p in proposals %}{% set t = tools.get(p.proposal_id, {}) %}
 <tr><td><a href="/proposals/{{ p.proposal_id }}">{{ p.content.name }}</a> <span class="muted small">v{{ p.version }}</span><br><span class="muted small">{{ p.content.business_purpose }}</span></td>
 <td>{{ m.badge(p.state) }}</td>
+<td class="small">{% if t.domain_label %}<span class="badge" title="{{ t.domain }}">{{ t.domain_label }}</span>{% else %}<span class="muted">—</span>{% endif %}</td>
 <td class="small">{{ 'built' if t.built else 'not built' }} · {{ 'published' if t.published else 'not published' }}</td>
 <td class="small">{{ {"needs_clarification": "Answer its questions", "needs_reconciliation": "Check the answers", "ready_for_review": "Confirm access and decide", "rejected": "Closed", "changes_requested": "Create a new version", "superseded": "See newer version"}.get(p.state, "Test and publish" if t.built else "Set up enforcement and build") }}</td></tr>
 {% endfor %}</table>

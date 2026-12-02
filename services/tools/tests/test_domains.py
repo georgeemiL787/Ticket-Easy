@@ -4,6 +4,7 @@ The derivation is pure enough to test against a real Store with a tiny specifica
 the backfill's write path uses a recording store so it can assert exactly what would be written.
 """
 import json
+import sqlite3
 from contextlib import contextmanager
 
 import pytest
@@ -166,10 +167,58 @@ def test_backfill_only_touches_null_rows(store):
     building = type("Building", (), {"artifact": lambda self, aid: dict(content=content("o1", spec_id="s1"))})()
     dry = RecordingStore(rows, store)
     report = domains.backfill(dry, building, apply=False)
-    assert report == [dict(id="pub1", tool_name="t1", domain="order-management", applied=False)]
+    assert report == [dict(id="pub1", tool_name="t1", domain="order-management", label="Order management",
+                           source="areas", applied=False)]
     assert dry.updates == []
     live = RecordingStore(rows, store)
     report = domains.backfill(live, building, business_id="b1", apply=True)
     assert report[0]["applied"] is True
     [(sql, args)] = live.updates
     assert "domain_id IS NULL" in sql and args == ("order-management", "pub1")
+
+
+def test_backfill_reports_fallback_for_a_missing_artifact(store):
+    rows = [dict(id="pub1", artifact_id="gone", tool_name="t1", domain_id=None)]
+    report = domains.backfill(RecordingStore(rows, store), domains._ArtifactContent(store))
+    assert report[0]["domain"] == "general" and report[0]["source"] == "fallback"
+
+
+def seed_cli_database(path):
+    """A database shaped like a real one, small enough to write directly."""
+    store = Store(str(path))
+    with store.connect(write=True) as c:
+        c.execute("INSERT INTO businesses VALUES('b1','Shop','A shop','2025-01-01')")
+        c.execute("INSERT INTO specifications VALUES('s1','b1','api.json','abc',X'7B7D',NULL,?,'2025-01-01')",
+                  (dump(INVENTORY),))
+    artifact = content("o1", spec_id="s1")
+    conn = sqlite3.connect(str(path))  # the artifact/proposal chain is irrelevant here, so foreign keys stay off
+    conn.execute("PRAGMA foreign_keys=OFF")
+    conn.execute("INSERT INTO artifacts(id,proposal_id,version,decision_id,sha256,content,created_at) "
+                 "VALUES('a1','p1',1,'d1','sha',?,'2025-01-01')", (dump(artifact),))
+    conn.execute("INSERT INTO publications(id,artifact_id,proposal_id,version,business_id,artifact_sha256,decision_id,"
+                 "evidence,environment,tool_name,note,publisher,published_at,status) "
+                 "VALUES('pub1','a1','p1',1,'b1','sha','d1','{}','sandbox','t1','n','o','2025-01-01','published')")
+    conn.commit()
+    conn.close()
+    return store
+
+
+def test_the_cli_reports_and_writes_only_when_asked(tmp_path, capsys):
+    store = seed_cli_database(tmp_path / "cli.db")
+    assert domains.main(["--database", str(tmp_path / "cli.db")]) == 0
+    assert "dry run" in capsys.readouterr().out
+    assert store.one("SELECT domain_id FROM publications WHERE id='pub1'")["domain_id"] is None
+
+    assert domains.main(["--database", str(tmp_path / "cli.db"), "--apply"]) == 0
+    output = capsys.readouterr().out
+    assert "applied" in output and "source=tags" in output
+    assert store.one("SELECT domain_id FROM publications WHERE id='pub1'")["domain_id"] == "orders"
+
+    assert domains.main(["--database", str(tmp_path / "cli.db"), "--apply"]) == 0
+    assert "No publications without a domain." in capsys.readouterr().out
+
+
+def test_the_cli_can_be_limited_to_one_business(tmp_path, capsys):
+    seed_cli_database(tmp_path / "cli.db")
+    assert domains.main(["--database", str(tmp_path / "cli.db"), "--business-id", "another"]) == 0
+    assert "No publications without a domain." in capsys.readouterr().out

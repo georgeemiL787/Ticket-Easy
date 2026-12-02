@@ -89,6 +89,22 @@ def test_a_missing_artifact_with_no_stored_domain_refuses_the_call(published, mo
     assert len(d.state()["requests"]) == len(before)
 
 
+def test_the_publications_api_filters_by_domain(published):
+    d, artifact, record = published
+    listed = d.client.get("/api/v1/publications", params=dict(business_id=d.bid, domain="Bookings")).json()
+    assert [p["id"] for p in listed] == [record["id"]]
+    assert d.client.get("/api/v1/publications", params=dict(business_id=d.bid, domain="refunds")).json() == []
+    assert len(d.client.get("/api/v1/publications", params=dict(business_id=d.bid)).json()) == 1
+
+
+def test_the_artifact_and_business_pages_show_the_domain_badge(published):
+    d, artifact, record = published
+    badge = f'title="{record["domain"]}">{record["domain_label"]}</span>'
+    assert badge in d.client.get(f'/artifacts/{artifact["id"]}').text
+    business = d.client.get(f"/businesses/{d.bid}").text
+    assert "<th>Domain</th>" in business and badge in business
+
+
 def test_publishing_tool_merges_domain_meta(published):
     d, artifact, record = published
     row = d.service.store.one("SELECT * FROM publications WHERE id=?", (record["id"],))

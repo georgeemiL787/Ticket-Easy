@@ -332,9 +332,25 @@ Publishing is refused unless all of the following hold:
 
 Tests of an older or different artifact never count.
 
+**Publication domains.** Every publication carries a discovery label, not an authorization boundary. It is derived from the owner's saved business areas (`source=areas`), otherwise from the API's own tags (`source=tags`), otherwise `general` (`source=fallback`), and persisted as `domain_id`. A row written before the migration has `domain_id IS NULL`; the read path derives it without writing, so old publications keep working. A multi-area tool keeps one primary domain and lists the others in `domains`.
+
+- Publications expose `domain`, `domain_label`, `domain_source` and `domains`; `_meta.tools` carries `domain`, `domain_label`, `domain_source` and `domains` too.
+- `GET /api/v1/publications?business_id=...&domain=<name or slug>` filters on any of a tool's domains (for example `domain=Bookings`).
+- The artifact page and the business tools page show the label as an additive badge.
+- Backfill is optional and idempotent: it only fills `NULL` rows and never relabels a publication.
+  ```powershell
+  # report only (dry run; no publication row is written)
+  python -m tools_service.domains --database data/tools.sqlite3
+  # persist the derived domain_id
+  python -m tools_service.domains --database data/tools.sqlite3 --apply
+  # one business only
+  python -m tools_service.domains --database data/tools.sqlite3 --business-id <business-id> --apply
+  ```
+- Rollback: the domain keys are additive. `AGENT_TOOL_SEARCH=0` keeps the agent's old tool menu; turning the flag on requires both phases 6 and 7. `--domain` and `--code-mode` stay deferred until a real client needs them.
+
 `python -m tools_service.mcp_server` is a stdio server built on the official SDK (`mcp==2.2.0`, pinned in `pyproject.toml`; lowlevel `Server`). Protocol messages go to stdout and logs to stderr; httpx request logging is off because URLs carry record references. Behavior:
 
-- **Tool definitions.** Tools are generated from the stored artifacts: name `<artifact-name-slug>_v<version>_<artifact-id-hex>` (stable per artifact, unique across artifacts), title, description, the artifact's input schema (OpenAPI `nullable` rendered as a JSON Schema null type), an output schema, and `_meta.tools` with the publication/artifact/version mapping.
+- **Tool definitions.** Tools are generated from the stored artifacts: name `<artifact-name-slug>_v<version>_<artifact-id-hex>` (stable per artifact, unique across artifacts), title, description, the artifact's input schema (OpenAPI `nullable` rendered as a JSON Schema null type), an output schema, and `_meta.tools` with the publication/artifact/version mapping and the discovery domain.
 - **Rechecks.** Every `tools/list` and every `tools/call` re-reads the database. Disabling, a superseded approval, changed enforcement, a changed artifact or a newly failing test blocks the next call, including from a client holding an old tool list. No restart is needed.
 - **Refresh.** New publications appear on the client's next `tools/list`. The server does not send `list_changed` notifications, so clients re-list (or restart).
 - **Disabling does not undo writes.** Disabling does not undo a write that already completed or is in flight.
@@ -507,7 +523,7 @@ All routes below use `/api/v1`:
 - `POST /proposals/{id}/versions/{version}/policy`: `expected_revision`, `policy` (settles the review without a model call when the current answers were already checked)
 - `POST /proposals/{id}/versions/{version}/decisions`: `expected_revision`, `action`, `reason`, `idempotency_key`
 - `POST /proposals/{id}/revisions`: `expected_revision`, `instruction`
-- `POST /artifacts/{id}/publications`: `note` (environment is always `sandbox`); `GET /publications?business_id=`, `GET /publications/{id}`, `POST /publications/{id}/disable`: `note`
+- `POST /artifacts/{id}/publications`: `note` (environment is always `sandbox`); `GET /publications?business_id=&domain=`, `GET /publications/{id}`, `POST /publications/{id}/disable`: `note`
 - `POST /artifacts/{id}/sandbox-tests`: `name`, `identity`, `arguments`, `expect`, `scenario` (`general`/`own_record`/`cross_user`), `record_owner`
 - `POST /businesses/{id}/tool-requests`: `goal`, `examples`, `idempotency_key`, optional `spec_id`; `GET /businesses/{id}/tool-requests`, `GET /tool-requests/{id}`, `POST /tool-requests/{id}/clarifications`: `text`
 - `POST /businesses/{id}/suggestion-runs`: optional `count`, `spec_id`; `GET /businesses/{id}/suggestions`; `POST /suggestions/{id}/decision`: `action` (`accept`/`dismiss`/`revise`), `note`, `clarification`, `title`, `purpose`

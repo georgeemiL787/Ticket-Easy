@@ -10,11 +10,13 @@ its artifact's steps, the specification's inventory and its saved areas. A read 
 import json
 import logging
 import re
+import sys
 import unicodedata
 from dataclasses import dataclass
 
 from . import areas as business_areas
-from .config import AppError
+from .config import AppError, Settings
+from .persistence.db import Store
 
 log = logging.getLogger("tools_service.domains")
 
@@ -210,6 +212,24 @@ def for_publication(store, building, row, content=None, memo=None):
     return fallback()
 
 
+class _ArtifactContent:
+    """Read one artifact's content for the CLI; no provider and no evidence re-check.
+
+    A missing or corrupt artifact is reported as "not found" so `for_publication` labels the row
+    `general` with `source="fallback"` instead of stopping the whole report.
+    """
+
+    def __init__(self, store):
+        self.store = store
+
+    def artifact(self, artifact_id):
+        try:
+            row = self.store.one("SELECT content FROM artifacts WHERE id=?", (artifact_id,))
+            return dict(content=json.loads(row["content"]))
+        except (AppError, TypeError, ValueError) as exc:
+            raise AppError("artifact_missing", "Artifact not found or unreadable", 404) from exc
+
+
 def backfill(store, building, business_id=None, apply=False):
     """Derive a domain for publications that have none; write only NULLs, only with apply=True."""
     sql = "SELECT * FROM publications WHERE domain_id IS NULL"
@@ -224,5 +244,38 @@ def backfill(store, building, business_id=None, apply=False):
             with store.connect(write=True) as conn:
                 cursor = conn.execute("UPDATE publications SET domain_id=? WHERE id=? AND domain_id IS NULL", (info.primary, row["id"]))
                 applied = cursor.rowcount == 1
-        report.append(dict(id=row["id"], tool_name=row["tool_name"], domain=info.primary, applied=applied))
+        report.append(dict(id=row["id"], tool_name=row["tool_name"], domain=info.primary,
+                           label=info.label, source=info.source, applied=applied))
     return report
+
+
+def main(argv=None):
+    """Backfill publication domains: report by default, write only with `--apply`."""
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        prog="python -m tools_service.domains",
+        description="Derive and report publication domains; only NULL rows are ever written.",
+    )
+    parser.add_argument("--database", help="SQLite database (default: TOOLS_DATABASE_PATH)")
+    parser.add_argument("--business-id", help="only this business's publications")
+    parser.add_argument("--apply", action="store_true", help="persist the derived domain_id for rows that have none")
+    args = parser.parse_args(argv)
+
+    settings = Settings(database_path=args.database) if args.database else Settings()
+    store = Store(settings.database_path)
+    report = backfill(store, _ArtifactContent(store), business_id=args.business_id, apply=args.apply)
+    if not report:
+        print("No publications without a domain.")
+        return 0
+    for row in report:
+        outcome = "applied" if row["applied"] else ("already set" if args.apply else "dry run")
+        print(f'{row["id"]} {row["tool_name"]} -> {row["domain"]} '
+              f'(label={row["label"]}, source={row["source"]}, {outcome})')
+    changed = sum(1 for row in report if row["applied"])
+    print(f'{len(report)} publication(s) without a domain; {changed} written.')
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -69,6 +69,14 @@ The tools service identity name) and `tools` (the agent tool name → the tools 
 - a result from another environment than the tool was listed in, or one that claims production, is not trusted;
 - the identity of a call comes from the customer **The agent verified** (`acting_customer_id`), never from arguments.
 
+**Tool domains** are discovery labels, never an authorization boundary. The tools service derives each
+publication's label from the owner's saved business areas, otherwise from the API's own tags, otherwise
+`general`, and persists it as `domain_id`; an older row with no value is derived when read. Publications
+expose `domain`, `domain_label`, `domain_source` and `domains`, the MCP `_meta.tools` carries the same
+four keys, and `GET /api/v1/publications?business_id=&domain=` filters on any of a tool's domains. The
+agent's menu, shortlist and planner prompt are unchanged unless `AGENT_TOOL_SEARCH=1` (phases 6 and 7);
+`--domain` and Code Mode remain deferred.
+
 ### Results (the tools service `status` → the agent)
 
 | The tools service | The agent `ToolResult` | Customer hears |
@@ -146,7 +154,8 @@ Local setup: copy `ops/local/production.example.env` to `ops/local/production.en
   **Open the tool builder (the tools service)**.
 - **The tools service pages**: the connector form asks where the tool runs (Sandbox / Live Demo, with the allowed hosts); the
   artifact page shows the environment, a Connection panel with **Check connection**, **Run live test** with a
-  warning that it changes real data for write tools, and **Publish as Live Demo**; publications carry environment badges.
+  warning that it changes real data for write tools, and **Publish as Live Demo**; publications carry environment badges
+  and an additive discovery-domain badge, and the business tools page shows the same label per tool.
 - Authorization is enforced by the agent's backend (manager role, CSRF) and connectors/publications of another business
   answer 404.
 
